@@ -10,8 +10,8 @@ export interface RecorderOptions {
 export class Recorder {
   private session: Session | null = null;
   private recording = false;
-  private stopTimer: NodeJS.Timeout | null = null;
   private starting = false;
+  private pendingStop = false;
   private pendingMarkers: import('./lol/types.js').Marker[] = [];
 
   constructor(
@@ -21,8 +21,13 @@ export class Recorder {
   ) {}
 
   attach(): void {
-    this.poller.on('phase', (inGame) => {
+    this.poller.on('phase', async (inGame) => {
       console.log(`[recorder] LoL phase: ${inGame ? 'IN GAME' : 'NOT IN GAME'}`);
+      if (inGame) {
+        await this.startRecording('auto: game detected');
+      } else {
+        await this.stopRecording('auto: client closed');
+      }
     });
     this.poller.on('game-start', async () => {
       console.log('[recorder] GameStart detected');
@@ -39,22 +44,18 @@ export class Recorder {
       }
     });
     this.poller.on('game-end', async () => {
-      console.log(`[recorder] GameEnd detected, stopping in ${this.opts.stopDelaySec}s...`);
-      if (this.stopTimer) clearTimeout(this.stopTimer);
-      this.stopTimer = setTimeout(() => void this.stopRecording('auto: GameEnd'), this.opts.stopDelaySec * 1000);
+      console.log('[recorder] GameEnd detected, stopping immediately...');
+      await this.stopRecording('auto: GameEnd');
     });
   }
 
   private async startRecording(reason: string): Promise<void> {
-    if (this.stopTimer) {
-      clearTimeout(this.stopTimer);
-      this.stopTimer = null;
-    }
     if (this.recording || this.starting) {
       console.log('[recorder] already recording');
       return;
     }
     this.starting = true;
+    this.pendingStop = false;
     try {
       await this.obs.startRecord();
       this.recording = true;
@@ -67,10 +68,19 @@ export class Recorder {
       console.error(`[recorder] StartRecord failed: ${(err as Error).message}`);
     } finally {
       this.starting = false;
+      if (this.pendingStop) {
+        this.pendingStop = false;
+        await this.stopRecording('auto: deferred stop');
+      }
     }
   }
 
   private async stopRecording(reason: string): Promise<void> {
+    if (this.starting) {
+      this.pendingStop = true;
+      console.log(`[recorder] stop requested while starting, will stop after start (${reason})`);
+      return;
+    }
     if (!this.recording) return;
     try {
       await this.obs.stopRecord();
@@ -90,7 +100,10 @@ export class Recorder {
   }
 
   async shutdown(): Promise<void> {
-    if (this.stopTimer) clearTimeout(this.stopTimer);
-    if (this.recording) await this.stopRecording('shutdown');
+    await this.stopRecording('shutdown');
+    const deadline = Date.now() + 5000;
+    while ((this.starting || this.recording) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
   }
 }

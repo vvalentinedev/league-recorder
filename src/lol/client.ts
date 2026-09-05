@@ -24,7 +24,13 @@ export class LoLClient {
   async getEvents(sinceEventId = 0): Promise<LoLEvent[]> {
     const res = await fetch(this.url(`/liveclientdata/eventdata?eventNumber=${sinceEventId}`));
     if (res.status === 404) throw new LoLNotInGameError();
-    if (!res.ok) throw new Error(`eventdata HTTP ${res.status}`);
+    // Real Live Client returns 400 when events aren't ready yet (loading screen)
+    // or when eventNumber is ahead of the latest EventID. Treat as "no new events".
+    if (res.status === 400) return [];
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      throw new Error(`eventdata HTTP ${res.status}${body ? `: ${body.slice(0, 200)}` : ''}`);
+    }
     const data = (await res.json()) as GameEventData;
     return Array.isArray(data.Events) ? data.Events : [];
   }

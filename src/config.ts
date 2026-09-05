@@ -32,7 +32,7 @@ export function loadConfig(): AppConfig {
     lolBaseUrl: arg('lol-url') ?? process.env.LOL_BASE_URL ?? 'https://127.0.0.1:2999',
     inGamePollMs: Number(arg('poll-ms') ?? process.env.POLL_MS ?? 1000),
     outOfGamePollMs: Number(arg('idle-poll-ms') ?? process.env.IDLE_POLL_MS ?? 5000),
-    stopDelaySec: Number(arg('stop-delay-sec') ?? process.env.STOP_DELAY_SEC ?? 15),
+    stopDelaySec: Number(arg('stop-delay-sec') ?? process.env.STOP_DELAY_SEC ?? 0),
     outDir: arg('out') ?? process.env.OUT_DIR ?? './recordings',
   };
 }
@@ -51,7 +51,7 @@ Options:
   --lol-url=https://127.0.0.1:2999  Live Client base URL (use http://127.0.0.1:2998 with mock)
   --poll-ms=1000                  In-game poll interval
   --idle-poll-ms=5000             Out-of-game poll interval
-  --stop-delay-sec=15             Delay after GameEnd before StopRecord
+  --stop-delay-sec=0              Delay after GameEnd before StopRecord (0 = immediate)
   --out=./recordings              Output dir for sessions
   --help                          Show this help
 `);
