@@ -1,5 +1,8 @@
 node_modules/
 dist/
-recordings/*/
+recordings/
 !recordings/.gitkeep
 *.log
+vendor/
+!vendor/.gitkeep
+*.pdb
