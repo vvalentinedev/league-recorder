@@ -5,7 +5,33 @@ export interface IObsClient {
   disconnect(): Promise<void>;
   isRecording(): Promise<boolean>;
   startRecord(): Promise<void>;
-  stopRecord(): Promise<void>;
+  stopRecord(): Promise<string | null>;
+  setRecordDirectory(dir: string): Promise<void>;
+  configure(url: string, password: string): void;
+}
+
+const NOT_READY_TIMEOUT_MS = 90_000;
+const NOT_READY_INTERVAL_MS = 750;
+
+function isNotReadyError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  const code = (err as { code?: unknown })?.code;
+  return code === 207 || /not ready to perform/i.test(msg);
+}
+
+async function withNotReadyRetry<T>(label: string, fn: () => Promise<T>): Promise<T> {
+  const start = Date.now();
+  let attempt = 0;
+  for (;;) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (!isNotReadyError(err) || Date.now() - start > NOT_READY_TIMEOUT_MS) throw err;
+      attempt += 1;
+      if (attempt === 1) console.log(`[obs] not ready yet (${label}), waiting for OBS to finish loading...`);
+      await new Promise((r) => setTimeout(r, NOT_READY_INTERVAL_MS));
+    }
+  }
 }
 
 export class ObsClient implements IObsClient {
@@ -13,9 +39,14 @@ export class ObsClient implements IObsClient {
   private connected = false;
 
   constructor(
-    private url: string,
+    private url = '',
     private password?: string,
   ) {}
+
+  configure(url: string, password: string): void {
+    this.url = url;
+    this.password = password;
+  }
 
   async connect(): Promise<void> {
     if (this.connected) return;
@@ -25,7 +56,9 @@ export class ObsClient implements IObsClient {
       this.connected = false;
       console.error('[obs] connection closed');
     });
-    const { obsVersion, obsWebSocketVersion } = await this.obs.call('GetVersion');
+    const { obsVersion, obsWebSocketVersion } = await withNotReadyRetry('GetVersion', () =>
+      this.obs.call('GetVersion'),
+    );
     console.log(`[obs] connected (${this.url}) obs=${obsVersion} ws=${obsWebSocketVersion}`);
   }
 
@@ -36,7 +69,9 @@ export class ObsClient implements IObsClient {
   }
 
   async isRecording(): Promise<boolean> {
-    const { outputActive } = await this.obs.call('GetRecordStatus');
+    const { outputActive } = await withNotReadyRetry('GetRecordStatus', () =>
+      this.obs.call('GetRecordStatus'),
+    );
     return outputActive;
   }
 
@@ -45,22 +80,32 @@ export class ObsClient implements IObsClient {
       console.log('[obs] already recording, skip StartRecord');
       return;
     }
-    await this.obs.call('StartRecord');
+    await withNotReadyRetry('StartRecord', () => this.obs.call('StartRecord'));
     console.log('[obs] StartRecord sent');
   }
 
-  async stopRecord(): Promise<void> {
+  async stopRecord(): Promise<string | null> {
     if (!(await this.isRecording())) {
       console.log('[obs] not recording, skip StopRecord');
-      return;
+      return null;
     }
-    await this.obs.call('StopRecord');
-    console.log('[obs] StopRecord sent');
+    const { outputPath } = await withNotReadyRetry('StopRecord', () => this.obs.call('StopRecord'));
+    console.log(`[obs] StopRecord sent -> ${outputPath}`);
+    return outputPath;
+  }
+
+  async setRecordDirectory(dir: string): Promise<void> {
+    await withNotReadyRetry('SetRecordDirectory', () =>
+      this.obs.call('SetRecordDirectory', { recordDirectory: dir }),
+    );
+    console.log(`[obs] record directory -> ${dir}`);
   }
 }
 
 export class FakeObsClient implements IObsClient {
   private recording = false;
+
+  configure(): void {}
 
   async connect(): Promise<void> {
     console.log('[obs:mock] connected (no real OBS)');
@@ -83,14 +128,17 @@ export class FakeObsClient implements IObsClient {
     console.log('[obs:mock] ● START recording (fake)');
   }
 
-  async stopRecord(): Promise<void> {
+  async stopRecord(): Promise<string | null> {
     if (!this.recording) {
       console.log('[obs:mock] not recording, skip');
-      return;
+      return null;
     }
     this.recording = false;
     console.log('[obs:mock] ■ STOP recording (fake)');
+    return null;
   }
+
+  async setRecordDirectory(): Promise<void> {}
 }
 
 export function createObsClient(opts: { url: string; password?: string; mock: boolean }): IObsClient {

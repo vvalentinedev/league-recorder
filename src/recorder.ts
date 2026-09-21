@@ -1,3 +1,5 @@
+import { rename, stat } from 'node:fs/promises';
+import { extname, join, resolve } from 'node:path';
 import type { IObsClient } from './obs/client.js';
 import type { LoLPoller } from './lol/poller.js';
 import { appendMarker, createSession, finalizeSession, type Session } from './store.js';
@@ -57,6 +59,10 @@ export class Recorder {
     this.starting = true;
     this.pendingStop = false;
     try {
+      const recordDir = resolve(this.opts.outDir);
+      await this.obs.setRecordDirectory(recordDir).catch((err: Error) => {
+        console.warn(`[recorder] SetRecordDirectory failed (continuing): ${err.message}`);
+      });
       await this.obs.startRecord();
       this.recording = true;
       this.session = await createSession(this.opts.outDir);
@@ -82,8 +88,14 @@ export class Recorder {
       return;
     }
     if (!this.recording) return;
+    let videoFile: string | undefined;
     try {
-      await this.obs.stopRecord();
+      const outputPath = await this.obs.stopRecord();
+      if (outputPath && this.session) {
+        videoFile = await collectSessionVideo(outputPath, this.session.dir);
+      } else if (outputPath) {
+        console.log(`[recorder] video kept at ${outputPath} (no session)`);
+      }
     } catch (err) {
       console.error(`[recorder] StopRecord failed: ${(err as Error).message}`);
     } finally {
@@ -92,6 +104,7 @@ export class Recorder {
         await finalizeSession(this.session, {
           endedAt: new Date().toISOString(),
           markerCount: this.session.markers.length,
+          videoFile,
         });
         this.session = null;
       }
@@ -101,9 +114,46 @@ export class Recorder {
 
   async shutdown(): Promise<void> {
     await this.stopRecording('shutdown');
-    const deadline = Date.now() + 5000;
+    const deadline = Date.now() + 20000;
     while ((this.starting || this.recording) && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 50));
     }
+  }
+}
+
+async function waitForStableFile(path: string, timeoutMs = 15000): Promise<boolean> {
+  const start = Date.now();
+  let lastSize = -1;
+  let stablePolls = 0;
+  for (;;) {
+    const st = await stat(path).catch(() => null);
+    if (st) {
+      if (st.size === lastSize && st.size > 0) {
+        stablePolls += 1;
+        if (stablePolls >= 2) return true;
+      } else {
+        stablePolls = 0;
+        lastSize = st.size;
+      }
+    }
+    if (Date.now() - start > timeoutMs) return st !== null;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+
+async function collectSessionVideo(outputPath: string, sessionDir: string): Promise<string | undefined> {
+  const ready = await waitForStableFile(outputPath);
+  if (!ready) {
+    console.warn(`[recorder] video file never appeared, kept at ${outputPath}`);
+    return undefined;
+  }
+  const dest = join(sessionDir, `video${extname(outputPath) || '.mkv'}`);
+  try {
+    await rename(outputPath, dest);
+    console.log(`[recorder] video -> ${dest}`);
+    return dest;
+  } catch (err) {
+    console.warn(`[recorder] video move failed (kept at ${outputPath}): ${(err as Error).message}`);
+    return outputPath;
   }
 }

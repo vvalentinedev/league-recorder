@@ -1,16 +1,18 @@
-# league-recorder — backend POC
+# league-recorder — backend POC (managed portable OBS only)
 
-Auto-records League of Legends matches: watches the Live Client Data API, controls OBS via WebSocket, writes a session folder with highlight markers.
+Auto-records League of Legends matches: watches the Live Client Data API, controls a bundled portable OBS via WebSocket, writes a session folder with highlight markers. No user OBS install or configuration needed.
 
 ## 1. Prereqs
 
 - Node 18+
-- OBS Studio 28+ (only needed for real recording; mock mode needs nothing)
+- Windows (portable OBS bundle) — mock mode works anywhere, no OBS needed
+- Run as admin for reliable LoL game capture (Vanguard hook); window/display fallback otherwise
 
 ## 2. Install
 
 ```bash
 npm install
+npm run fetch:obs   # Windows: downloads pinned portable OBS 31.1.2 into vendor/obs-portable (ships with installer in production)
 ```
 
 ## 3. Test WITHOUT LoL or OBS (mock match, recommended first)
@@ -29,31 +31,33 @@ npm run poc -- --mock-obs --lol-url=http://127.0.0.1:2998 --stop-delay-sec=3
 
 Expected: `GameStart detected` → `● START recording` → markers stream in → `GameEnd detected` → `■ STOP recording`. Output in `recordings/<timestamp>/markers.json`.
 
-## 4. Configure OBS (for real recording)
+## 4. Managed portable OBS (automatic, no setup)
 
-1. Open OBS → **Tools → WebSocket Server Settings**
-2. Check **Enable WebSocket server** (port `4455`)
-3. Check **Enable authentication** → set a password (e.g. `secret`) → Apply/OK
-4. **Settings → Output → Recording**: set path, format `mp4` or `mkv`, encoder `NVENC`/`x264`
-5. Create a Scene with **Game Capture** (capture League) or **Display Capture** as fallback
-6. Keep OBS running
-
-Test the connection:
+The app spawns its own hidden portable OBS (`vendor/obs-portable`, `--portable --minimize-to-tray`) with a pre-seeded `League Recorder` scene (game capture → window → display fallback), 1080p60 mkv/nvenc profile, and random WebSocket password on `127.0.0.1:4455` (auto-bumps if busy). Recording path is patched to your `--out` dir on every launch.
 
 ```bash
 npm run poc -- --mock-obs --lol-url=http://127.0.0.1:2998 --stop-delay-sec=3  # no OBS needed
-# then real OBS:
-npm run poc -- --obs-url=ws://localhost:4455 --obs-password=secret --lol-url=http://127.0.0.1:2998 --stop-delay-sec=3
+# then managed portable OBS (real recording):
+npm run poc -- --lol-url=http://127.0.0.1:2998 --stop-delay-sec=3
+# as admin for game capture:
+npm run poc:admin -- --lol-url=http://127.0.0.1:2998 --stop-delay-sec=3
 ```
 
-If you see `[obs] connected`, the wiring is correct.
+If you see `[obs:managed] pid=...` then `[obs] connected`, the wiring is correct. Logs: `vendor/obs-portable/obs-managed.log` + `vendor/obs-portable/config/obs-studio/logs/`.
+
+First verify the picture with a visible OBS window (check the game appears in preview, note which monitor it's on):
+
+```bash
+npm run poc -- --obs-visible --lol-url=http://127.0.0.1:2998 --stop-delay-sec=3
+# wrong monitor in preview? pass --obs-monitor=1 (see monitors list in startup log)
+```
 
 ## 5. Run against a real League match
 
-Play a match (or vs AI / custom), then:
+Play a match (or vs AI / custom), then (elevated):
 
 ```bash
-npm run poc -- --obs-url=ws://localhost:4455 --obs-password=secret
+npm run poc:admin
 ```
 
 Defaults: Live Client `https://127.0.0.1:2999`, polls every 1s in-game / 5s idle, stops 15s after GameEnd.
@@ -62,8 +66,10 @@ All CLI flags (`npm run poc -- --help`):
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--obs-url` | `ws://localhost:4455` | OBS WebSocket URL |
-| `--obs-password` | — | OBS password |
+| `--obs-port` | `4455` | Portable OBS WebSocket port (auto-bumps if busy) |
+| `--obs-exe` | bundled exe | Override portable exe (debug only) |
+| `--obs-monitor` | `-1` (auto) | Monitor index for display fallback |
+| `--obs-visible` | off | Show OBS window (preview check) instead of hidden tray |
 | `--mock-obs` | off | Fake OBS (testing) |
 | `--lol-url` | `https://127.0.0.1:2999` | Live Client base URL |
 | `--poll-ms` | `1000` | In-game poll interval |
@@ -75,12 +81,13 @@ All CLI flags (`npm run poc -- --help`):
 
 ```
 recordings/2026-09-05T.../
-  meta.json       # { id, startedAt, endedAt, markerCount }
+  meta.json       # { id, startedAt, endedAt, markerCount, videoFile }
+  video.mkv       # single session recording (moved here on stop)
   markers.json    # [{ seq, gameTime, wallTime, type, summary }]
   markers.jsonl   # one marker per line (tail-friendly)
 ```
 
-Video itself is written by OBS to its own recording path; `meta.json` will later link the two.
+OBS records into `--out` (set at runtime via WebSocket); on stop the file is moved into the session folder as `video.mkv` and linked from `meta.json`. Shutdown waits for the mux to finalize so Ctrl+C no longer loses the file.
 
 ## 7. Typecheck / build
 

@@ -1,6 +1,11 @@
 export interface AppConfig {
-  obsUrl: string;
-  obsPassword?: string;
+  obsPort: number;
+  obsExe?: string;
+  obsCollection: string;
+  obsProfile: string;
+  obsScene: string;
+  obsMonitor: number;
+  obsVisible: boolean;
   mockObs: boolean;
   lolBaseUrl: string;
   inGamePollMs: number;
@@ -26,8 +31,13 @@ function hasFlag(name: string): boolean {
 
 export function loadConfig(): AppConfig {
   return {
-    obsUrl: arg('obs-url') ?? process.env.OBS_URL ?? 'ws://localhost:4455',
-    obsPassword: arg('obs-password') ?? process.env.OBS_PASSWORD ?? undefined,
+    obsPort: Number(arg('obs-port') ?? process.env.OBS_PORT ?? 4455),
+    obsExe: arg('obs-exe') ?? process.env.OBS_EXE ?? undefined,
+    obsCollection: arg('obs-collection') ?? process.env.OBS_COLLECTION ?? 'League Recorder',
+    obsProfile: arg('obs-profile') ?? process.env.OBS_PROFILE ?? 'League Recorder',
+    obsScene: arg('obs-scene') ?? process.env.OBS_SCENE ?? 'League Recorder',
+    obsMonitor: Number(arg('obs-monitor') ?? process.env.OBS_MONITOR ?? -1),
+    obsVisible: hasFlag('obs-visible') || process.env.OBS_VISIBLE === '1',
     mockObs: hasFlag('mock-obs') || process.env.MOCK_OBS === '1',
     lolBaseUrl: arg('lol-url') ?? process.env.LOL_BASE_URL ?? 'https://127.0.0.1:2999',
     inGamePollMs: Number(arg('poll-ms') ?? process.env.POLL_MS ?? 1000),
@@ -39,20 +49,25 @@ export function loadConfig(): AppConfig {
 
 export function printHelp(): void {
   console.log(`
-league-recorder POC
+league-recorder POC (managed portable OBS only)
 
 Usage:
   npm run poc -- [options]
 
 Options:
-  --obs-url=ws://localhost:4455   OBS WebSocket URL
-  --obs-password=secret           OBS WebSocket password
+  --obs-port=4455                   Portable OBS WebSocket port (auto-bumps if busy)
+  --obs-exe=<path>                  Override portable OBS exe (debug only)
+  --obs-collection="League Recorder"  Scene collection (seeded from assets/obs)
+  --obs-profile="League Recorder"     OBS profile (seeded from assets/obs)
+  --obs-scene="League Recorder"       Scene to record
+  --obs-monitor=-1                  Monitor index for display fallback (-1 = primary/auto)
+  --obs-visible                   Show OBS window (preview check) instead of hidden tray
   --mock-obs                      Use fake OBS (for testing without OBS)
   --lol-url=https://127.0.0.1:2999  Live Client base URL (use http://127.0.0.1:2998 with mock)
   --poll-ms=1000                  In-game poll interval
   --idle-poll-ms=5000             Out-of-game poll interval
   --stop-delay-sec=0              Delay after GameEnd before StopRecord (0 = immediate)
-  --out=./recordings              Output dir for sessions
+  --out=./recordings              Output dir for sessions (also used as OBS RecFilePath)
   --help                          Show this help
 `);
 }

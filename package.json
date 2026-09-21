@@ -6,8 +6,10 @@
   "type": "module",
   "scripts": {
     "poc": "tsx src/index.ts",
+    "poc:admin": "powershell -ExecutionPolicy Bypass -File scripts/run-admin.ps1",
     "dev": "tsx --watch src/index.ts",
     "mock:lol": "tsx mock/mock-lol-server.ts",
+    "fetch:obs": "powershell -ExecutionPolicy Bypass -File scripts/fetch-obs.ps1",
     "typecheck": "tsc --noEmit",
     "build": "tsc"
   },

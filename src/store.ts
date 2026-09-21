@@ -26,12 +26,16 @@ export async function appendMarker(session: Session, marker: Marker): Promise<vo
   await appendFile(join(session.dir, 'markers.jsonl'), JSON.stringify(marker) + '\n');
 }
 
-export async function finalizeSession(session: Session, info: { endedAt: string; markerCount: number }): Promise<void> {
+export async function finalizeSession(
+  session: Session,
+  info: { endedAt: string; markerCount: number; videoFile?: string },
+): Promise<void> {
   const meta = {
     id: session.id,
     startedAt: session.startedAt,
     endedAt: info.endedAt,
     markerCount: info.markerCount,
+    ...(info.videoFile ? { videoFile: info.videoFile } : {}),
   };
   await writeFile(join(session.dir, 'meta.json'), JSON.stringify(meta, null, 2));
   console.log(`[store] session ${session.id} finalized (${info.markerCount} markers)`);
