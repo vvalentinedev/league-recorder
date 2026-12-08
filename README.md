@@ -95,3 +95,14 @@ OBS records into `--out` (set at runtime via WebSocket); on stop the file is mov
 npm run typecheck
 npm run build
 ```
+
+## 8. Desktop GUI (Electron, background-first)
+
+Tray-first app: boots hidden, watches automatically, dashboard opens on demand.
+
+```bash
+npm run gui:dev   # build + open dashboard (dev)
+npm run gui:bg    # build + run tray-only (background mode)
+```
+
+Behavior: single instance (second launch focuses dashboard), closing the window hides to tray, `Launch at login` setting uses `--background`, unelevated by default with `Restart as admin` tray item for game capture. Settings persist to the Electron `userData` folder.

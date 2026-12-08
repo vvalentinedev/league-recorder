@@ -4,14 +4,20 @@
   "private": true,
   "description": "POC backend: auto-record League of Legends matches via OBS WebSocket + Live Client Data API",
   "type": "module",
+  "main": "dist/src/gui/main.js",
   "scripts": {
     "poc": "tsx src/index.ts",
     "poc:admin": "powershell -ExecutionPolicy Bypass -File scripts/run-admin.ps1",
     "dev": "tsx --watch src/index.ts",
     "mock:lol": "tsx mock/mock-lol-server.ts",
     "fetch:obs": "powershell -ExecutionPolicy Bypass -File scripts/fetch-obs.ps1",
-    "typecheck": "tsc --noEmit",
-    "build": "tsc"
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.preload.json --noEmit",
+    "build": "tsc && tsc -p tsconfig.preload.json && npm run gui:assets",
+    "gui:assets": "node scripts/copy-gui-assets.mjs",
+    "gui:dev": "tsc && tsc -p tsconfig.preload.json && npm run gui:assets && electron . --open-gui --devtools",
+    "gui:bg": "tsc && tsc -p tsconfig.preload.json && npm run gui:assets && electron . --background",
+    "gui:start": "electron .",
+    "gui:doctor": "node scripts/doctor.mjs"
   },
   "dependencies": {
     "obs-websocket-js": "^5.0.8",
@@ -19,6 +25,7 @@
   },
   "devDependencies": {
     "@types/node": "^20.12.0",
+    "electron": "^28.3.3",
     "tsx": "^4.7.0",
     "typescript": "^5.4.0"
   }

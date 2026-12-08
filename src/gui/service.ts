@@ -1,0 +1,234 @@
+import { EventEmitter } from 'node:events';
+import { LoLClient } from '../lol/client.js';
+import { LoLPoller } from '../lol/poller.js';
+import type { Marker } from '../lol/types.js';
+import { createObsClient, type IObsClient } from '../obs/client.js';
+import {
+  OBS_EXE_MISSING,
+  OBS_WS_TIMEOUT,
+  startManagedObs,
+  wsTimeoutHint,
+  type ManagedObsHandle,
+} from '../obs/manager.js';
+import { Recorder } from '../recorder.js';
+import type { AppConfig } from '../config.js';
+import type { ServiceGuiEvent, ServiceState } from './protocol.js';
+
+export type { ServiceGuiEvent, ServiceState };
+
+interface InternalHandles {
+  poller: LoLPoller;
+  obs: IObsClient;
+  recorder: Recorder;
+  managed: ManagedObsHandle | null;
+  config: AppConfig;
+  obsTimer: NodeJS.Timeout | null;
+}
+
+function now(): string {
+  return new Date().toISOString();
+}
+
+export class BackendService extends EventEmitter {
+  private h: InternalHandles | null = null;
+  private state: ServiceState = {
+    running: false,
+    obsConnected: false,
+    obsMode: 'none',
+    inGame: false,
+    recording: false,
+    sessionId: null,
+    lolUrl: '',
+    lastError: null,
+    elevatedNote: null,
+  };
+  private logBuf: ServiceGuiEvent[] = [];
+  private markers: Marker[] = [];
+
+  onEvent(listener: (e: ServiceGuiEvent) => void): this {
+    return super.on('event', listener);
+  }
+
+  emitEvent(e: ServiceGuiEvent): void {
+    this.logBuf.push(e);
+    if (this.logBuf.length > 400) this.logBuf.splice(0, this.logBuf.length - 400);
+    this.emit('event', e);
+  }
+
+  getState(): ServiceState {
+    return { ...this.state };
+  }
+
+  getLogs(): ServiceGuiEvent[] {
+    return [...this.logBuf];
+  }
+
+  getMarkers(): Marker[] {
+    return [...this.markers];
+  }
+
+  isRunning(): boolean {
+    return this.h !== null;
+  }
+
+  private setState(patch: Partial<ServiceState>): void {
+    this.state = { ...this.state, ...patch };
+    this.emitEvent({ kind: 'state', message: 'state', at: now(), data: this.getState() });
+  }
+
+  async start(config: AppConfig): Promise<void> {
+    if (this.h) return;
+    // Riot Live Client uses a self-signed cert on localhost.
+    process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+    this.markers = [];
+    this.setState({
+      running: false,
+      obsConnected: false,
+      obsMode: config.mockObs ? 'mock' : 'managed',
+      inGame: false,
+      recording: false,
+      sessionId: null,
+      lolUrl: config.lolBaseUrl,
+      lastError: null,
+      elevatedNote: process.platform === 'win32' ? await checkElevated() : null,
+    });
+    this.emitEvent({ kind: 'log', message: `starting watcher (LoL ${config.lolBaseUrl})`, at: now() });
+
+    const lol = new LoLClient(config.lolBaseUrl);
+    const poller = new LoLPoller(lol, {
+      inGamePollMs: config.inGamePollMs,
+      outOfGamePollMs: config.outOfGamePollMs,
+    });
+    const obs = createObsClient({ url: '', mock: config.mockObs });
+    let managed: ManagedObsHandle | null = null;
+
+    if (!config.mockObs) {
+      try {
+        managed = await startManagedObs({
+          exePath: config.obsExe,
+          port: config.obsPort,
+          collection: config.obsCollection,
+          profile: config.obsProfile,
+          scene: config.obsScene,
+          outDir: config.outDir,
+          visible: config.obsVisible,
+          monitor: config.obsMonitor,
+        });
+        obs.configure(managed.url, managed.password);
+        this.emitEvent({ kind: 'log', message: `[obs:managed] pid=${managed.child.pid}`, at: now() });
+      } catch (err) {
+        const code = (err as Error & { code?: string }).code;
+        let hint = (err as Error).message;
+        let short = (err as Error).message;
+        if (code === OBS_EXE_MISSING) {
+          short = 'Portable OBS not found — watcher not started.';
+          hint =
+            'Portable OBS not found (vendor/obs-portable).\n' +
+            'For testing without OBS, enable "Mock OBS" in Settings and start watching again.\n' +
+            'For real recording, fetch it once via PowerShell: npm run fetch:obs';
+        }
+        if (code === OBS_WS_TIMEOUT) hint += `\n${wsTimeoutHint(config.obsPort)}`;
+        this.setState({ lastError: short });
+        this.emitEvent({ kind: 'error', message: hint, at: now() });
+        await managed?.stop().catch(() => undefined);
+        throw new Error(short);
+      }
+    }
+
+    const recorder = new Recorder(poller, obs, { outDir: config.outDir, stopDelaySec: config.stopDelaySec });
+    this.h = { poller, obs, recorder, managed, config, obsTimer: null };
+
+    try {
+      await obs.connect();
+    } catch (err) {
+      const msg = `[obs] connect failed: ${(err as Error).message}`;
+      this.setState({ lastError: msg });
+      this.emitEvent({ kind: 'error', message: msg, at: now() });
+      await managed?.stop().catch(() => undefined);
+      this.h = null;
+      throw new Error(msg);
+    }
+    this.setState({ obsConnected: true });
+    this.emitEvent({ kind: 'log', message: '[obs] connected', at: now() });
+
+    poller.on('phase', (inGame) => {
+      this.emitEvent({ kind: 'phase', message: inGame ? 'IN GAME' : 'NOT IN GAME', at: now(), data: { inGame } });
+      this.setState({ inGame });
+      if (inGame) this.setState({ recording: true });
+      else this.setState({ recording: false, sessionId: null });
+    });
+    poller.on('game-start', () => {
+      this.emitEvent({ kind: 'game-start', message: 'GameStart detected', at: now() });
+      this.setState({ recording: true, sessionId: sid() });
+    });
+    poller.on('marker', (marker) => {
+      this.markers.push(marker);
+      if (this.markers.length > 200) this.markers.splice(0, this.markers.length - 200);
+      this.emitEvent({
+        kind: 'marker',
+        message: `#${marker.seq} @${Math.floor(marker.gameTime)}s ${marker.type}: ${marker.summary}`,
+        at: now(),
+        data: marker,
+      });
+    });
+    poller.on('game-end', () => {
+      this.emitEvent({ kind: 'game-end', message: 'GameEnd detected', at: now() });
+      this.setState({ recording: false, sessionId: null });
+    });
+
+    recorder.attach();
+    poller.start();
+    this.setState({ running: true });
+    this.emitEvent({ kind: 'log', message: 'watching for League matches...', at: now() });
+
+    // Light OBS recording-state poll so tray can reflect reality.
+    const timer = setInterval(() => {
+      void obs
+        .isRecording()
+        .then((active) => {
+          if (active !== this.state.recording) this.setState({ recording: active });
+        })
+        .catch(() => undefined);
+    }, 3000);
+    timer.unref?.();
+    this.h.obsTimer = timer;
+  }
+
+  async stop(): Promise<void> {
+    const h = this.h;
+    this.h = null;
+    if (!h) {
+      this.setState({ running: false, inGame: false, recording: false, sessionId: null });
+      return;
+    }
+    if (h.obsTimer) clearInterval(h.obsTimer);
+    this.emitEvent({ kind: 'log', message: 'stopping watcher...', at: now() });
+    h.poller.stop();
+    await h.recorder.shutdown().catch(() => undefined);
+    await h.obs.disconnect().catch(() => undefined);
+    await h.managed?.stop().catch(() => undefined);
+    this.setState({
+      running: false,
+      obsConnected: false,
+      inGame: false,
+      recording: false,
+      sessionId: null,
+    });
+    this.emitEvent({ kind: 'log', message: 'watcher stopped', at: now() });
+  }
+}
+
+function sid(): string {
+  return new Date().toISOString().replace(/[:.]/g, '-');
+}
+
+async function checkElevated(): Promise<string | null> {
+  try {
+    const { execFile } = await import('node:child_process');
+    const { promisify } = await import('node:util');
+    await promisify(execFile)('net', ['session']);
+    return null;
+  } catch {
+    return 'Not running as admin — LoL game capture may fall back to window/display. Use tray → Restart as admin if the preview is black.';
+  }
+}
