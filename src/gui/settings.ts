@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { SettingsData } from './protocol.js';
 
-export interface GuiSettings extends SettingsData {}
+export type GuiSettings = SettingsData;
 
 export function defaultGuiSettings(): GuiSettings {
   return {

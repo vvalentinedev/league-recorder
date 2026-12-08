@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app, BrowserWindow, Tray, Menu, ipcMain, shell, dialog, nativeImage } from 'electron';
 import { BackendService, type ServiceGuiEvent } from './service.js';
 import { loadGuiSettings, saveGuiSettings, type GuiSettings } from './settings.js';
+import { mergeRendererSettings, parseSessionDir } from './ipc-validate.js';
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
@@ -90,8 +91,12 @@ async function createWindow(): Promise<BrowserWindow> {
       preload: preloadPath(),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
   });
+  // The dashboard is a single local page: never navigate away or open new windows.
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
   const html = resolveResource('index.html');
   if (html) await win.loadFile(html);
   else await win.loadURL(`data:text/html,<h1>League Recorder</h1><p>renderer index.html not found</p>`);
@@ -166,7 +171,7 @@ async function applyLoginItem(): Promise<void> {
   try {
     app.setLoginItemSettings({
       openAtLogin: settings.launchAtLogin,
-      openAsHidden: true,
+      // Hidden start is driven by --background (openAsHidden was macOS-only and removed in Electron 3x+).
       args: ['--background'],
     });
   } catch {
@@ -276,8 +281,10 @@ async function listSessions(): Promise<SessionSummary[]> {
 
 function setupIpc(): void {
   ipcMain.handle('settings:get', () => settings);
-  ipcMain.handle('settings:save', async (_e, next: GuiSettings) => {
-    settings = { ...next };
+  ipcMain.handle('settings:save', async (_e, next: unknown) => {
+    if (!settings) throw new Error('settings not loaded yet');
+    // Only dashboard-editable fields are accepted; obsExe & co. stay as they are.
+    settings = mergeRendererSettings(settings, next);
     if (!isAbsolute(settings.outDir)) settings.outDir = resolve(findAppRoot(), settings.outDir);
     await saveGuiSettings(settingsPath(), settings);
     await applyLoginItem();
@@ -296,7 +303,13 @@ function setupIpc(): void {
     return service.getState();
   });
   ipcMain.handle('sessions:list', () => listSessions());
-  ipcMain.handle('session:open', async (_e, dir: string) => shell.openPath(dir));
+  ipcMain.handle('session:open', async (_e, dir: unknown) => {
+    // shell.openPath also *executes* files, so only session folders are allowed.
+    const abs = parseSessionDir(dir, resolveOutDir());
+    const st = await stat(abs).catch(() => null);
+    if (!st?.isDirectory()) throw new Error('Session folder not found');
+    return shell.openPath(abs);
+  });
   ipcMain.handle('folder:openRecordings', async () => {
     const dir = resolveOutDir();
     await mkdir(dir, { recursive: true });

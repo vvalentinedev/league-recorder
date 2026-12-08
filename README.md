@@ -33,7 +33,7 @@ Expected: `GameStart detected` → `● START recording` → markers stream in �
 
 ## 4. Managed portable OBS (automatic, no setup)
 
-The app spawns its own hidden portable OBS (`vendor/obs-portable`, `--portable --minimize-to-tray`) with a pre-seeded `League Recorder` scene (game capture → window → display fallback), 1080p60 mkv/nvenc profile, and random WebSocket password on `127.0.0.1:4455` (auto-bumps if busy). Recording path is patched to your `--out` dir on every launch.
+The app spawns its own hidden portable OBS (`vendor/obs-portable`, `--portable --minimize-to-tray`) with a pre-seeded `League Recorder` scene (game capture → window → display fallback), 1080p60 mkv profile (x264; NVENC detection lands in roadmap step 3), and random WebSocket password on `127.0.0.1:4455` (auto-bumps if busy). Recording path is patched to your `--out` dir on every launch.
 
 ```bash
 npm run poc -- --mock-obs --lol-url=http://127.0.0.1:2998 --stop-delay-sec=3  # no OBS needed
@@ -93,6 +93,9 @@ OBS records into `--out` (set at runtime via WebSocket); on stop the file is mov
 
 ```bash
 npm run typecheck
+npm run lint
+npm test           # vitest unit tests
+npm run check      # all three
 npm run build
 ```
 

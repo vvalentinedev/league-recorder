@@ -1,7 +1,5 @@
-// Riot's Live Client uses a self-signed cert on localhost.
-// For this localhost-only POC we disable TLS verification.
-// Production Electron app should pin the cert instead.
-process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+// TLS to the Live Client is verified against Riot's root CA inside LoLClient
+// (see src/lol/riot-cert.ts) — no process-wide TLS override.
 
 import { LoLClient } from './lol/client.js';
 import { LoLPoller } from './lol/poller.js';

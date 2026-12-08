@@ -79,8 +79,8 @@ Keeps track of whether a game started or ended, and of the general metadata a ma
 | **Collects** | champion, summoner, queue/mode, K/D/A, win/loss from `/liveclientdata/activeplayername`, `/playerlist`, `/gamestats`. This metadata is written into the session for the Library. |
 | **Video-offset anchor** | At `RecordStarted`, store the wall-clock time and the game time. Every marker gets `videoTimeSec = gameTime − gameTimeAtRecordStart`, falling back to wall time. The Player timeline depends on this. |
 | **TLS** | A dedicated HTTPS agent for `127.0.0.1:2999` that trusts Riot's root certificate (`riotgames.pem`). Never set `NODE_TLS_REJECT_UNAUTHORIZED` for the whole process. |
-| **Current code** | `src/lol/client.ts`, `src/lol/poller.ts`, `src/lol/types.ts` (zod schemas, `toHighlightType`) |
-| **Target** | `src/core/lol/`. Add the process watcher, metadata collection, and the `ClientGone` event (today `phase=false`). |
+| **Current code** | `src/lol/client.ts`, `src/lol/poller.ts`, `src/lol/types.ts` (event types, `toHighlightType`) |
+| **Target** | `src/core/lol/`. Add zod validation of Live Client responses (today plain casts), the process watcher, metadata collection, and the `ClientGone` event (today `phase=false`). |
 
 ### State Machine
 Based on the events received from Game Detection (and the results reported back by the Orchestrator), it moves between these states: **IDLE, STARTING, RECORDING, STOPPING, FINALIZING, READY, ERROR**.
@@ -257,7 +257,7 @@ Today's `markers.json` (the full array, rewritten for every marker) is dropped i
 ### SQLite index (`library.db`)
 - `sessions(id PK, dir, status, started_at, ended_at, duration_sec, champion, queue, result, kills, deaths, assists, marker_count, video_path, kept, expires_at)`
 - `markers(session_id FK, seq, game_time, video_time_sec, type, summary, manual)`, with an index on `(session_id, video_time_sec)`
-- Driver: `node:sqlite` (built into the Node that ships with a current Electron). No native module to rebuild.
+- Driver: `node:sqlite` (Electron 45 ships Node 24.23, where `DatabaseSync` is available — verified). No native module to rebuild.
 - `expires_at` is computed as `ended_at + retentionDays` and recomputed when the retention setting changes.
 
 ---
@@ -305,7 +305,7 @@ How the code on the `gui` branch (as of 2026-12-07) lines up with this blueprint
 | Module | Fit | Reusable as-is / missing |
 |---|---|---|
 | OBS Controller | 🟢 | Reuse: `IObsClient` + `FakeObsClient`, `withNotReadyRetry` (`src/obs/client.ts`), `pickPort`, `waitForWsPort`, `ensureWsConfig`, error codes (`src/obs/manager.ts`). Missing: lifecycle, reconnect/respawn, encoder presets, audio. |
-| Game Detection | 🟢 | Reuse: `LoLPoller` with its event deduplication by `EventID`, zod parsing in `src/lol/types.ts`, `LoLClient`. Missing: process watcher, metadata, scoped TLS. |
+| Game Detection | 🟢 | Reuse: `LoLPoller` with its event deduplication by `EventID`, the event types in `src/lol/types.ts`, `LoLClient` (Riot-CA-pinned since step 0). Missing: process watcher, metadata, response validation. |
 | Recording Orchestrator | 🟡 | `src/recorder.ts` already handles the tricky ordering (`pendingStop`, `pendingMarkers`, `waitForStableFile`, `collectSessionVideo`). It needs to become the effect runner behind the state machine. |
 | State Machine | 🔴 | Implied by boolean flags in `recorder.ts`, with a second, separate copy of the state in `src/gui/service.ts`. |
 | Media Management | 🔴 | `src/store.ts` writes the files; `listSessions` lives in `src/gui/main.ts`. No index, retention or recovery. |
@@ -314,15 +314,15 @@ How the code on the `gui` branch (as of 2026-12-07) lines up with this blueprint
 | App Shell | 🟢 | Tray, single-instance lock, login item, admin relaunch, `--background` (`src/gui/main.ts`). Needs hardening. |
 | IPC / preload | 🟢 | Zero-runtime-import `protocol.ts` and the preload's `withTimeout` are the right pattern. Needs validation. |
 | Frontend | 🟡 | Vanilla TS dashboard (`src/gui/renderer/`), to be replaced by React. |
-| Tooling | 🔴 | No tests, no linter. Electron 28 is long past end of life. |
+| Tooling | 🟢 | Since step 0: Electron 45, vitest, eslint, `npm run check`. |
 
 ### Known issues
 1. **Session ID / state drift**: `service.ts` invents its own session ID with `sid()` (different from the folder `store.ts` creates) and sets `recording: true` on game detection, before OBS actually starts. A 3s OBS poll papers over it.
-2. **Hardcoded monitor**: `PINNED_MONITOR_ID` in `manager.ts` is one specific display's hardware ID, so the default monitor choice is wrong on every other machine.
+2. ✅ *(fixed in step 0)* **Hardcoded monitor**: `PINNED_MONITOR_ID` in `manager.ts` is one specific display's hardware ID, so the default monitor choice is wrong on every other machine.
 3. **NVENC never enabled**: `ensureRecordingPath` only checks NVENC when the profile says `RecEncoder=nvenc`, but `assets/obs/.../basic.ini` ships with `x264`. Every recording is CPU-encoded.
 4. **No marker → video offset**: markers only have `gameTime` and `wallTime`, and the recording start time isn't stored, so the Player can't seek to them correctly.
-5. **TLS off for the whole process**: `NODE_TLS_REJECT_UNAUTHORIZED=0` in `service.ts` and `index.ts`.
-6. **Unchecked IPC**: `session:open` passes a renderer-supplied path to `shell.openPath` (which also runs executables); `settings:save` isn't validated; no `sandbox: true`.
+5. ✅ *(fixed in step 0)* **TLS off for the whole process**: `NODE_TLS_REJECT_UNAUTHORIZED=0` in `service.ts` and `index.ts`.
+6. ✅ *(fixed in step 0)* **Unchecked IPC**: `session:open` passes a renderer-supplied path to `shell.openPath` (which also runs executables); `settings:save` isn't validated; no `sandbox: true`.
 7. **Ordering**: `stopDelaySec` is ignored (`stopRecording` runs immediately on GameEnd), and async `EventEmitter` handlers let marker writes overlap.
 8. **Paths break once installed**: `repoRoot()` / `findAppRoot()` put OBS and its config under the app folder (read-only under Program Files), and recordings default to `./recordings`.
 
@@ -331,11 +331,14 @@ How the code on the `gui` branch (as of 2026-12-07) lines up with this blueprint
 ## Roadmap
 Ordered, so every step leaves the app working. "Done when" is the exit check.
 
-**0. Foundations**
-- Upgrade Electron to a current release; add vitest + eslint.
-- Fix the quick bugs: #2 (monitor from `GetMonitorList`), #5 (scoped HTTPS agent + `riotgames.pem` in `LoLClient`), #6 (zod IPC validation, `openPath` limited to recordings, `sandbox: true`).
-- Files: `package.json`, `src/obs/manager.ts`, `src/lol/client.ts`, `src/gui/main.ts`, `src/gui/service.ts`, `src/index.ts`.
-- *Done when:* `npm run typecheck`, lint and an empty test run pass; the mock match records in the GUI.
+**0. Foundations** — ✅ done (2026-12-07)
+- Electron 28 → 45 (Node 24.23), vitest 5, eslint 10 + typescript-eslint, `npm run check`. zod 3 → 4 and `ws` 8.23 (both had high-severity advisories; `npm audit` is clean).
+- #2: monitor chosen at runtime from OBS's own `monitor_id` list (`src/obs/monitor.ts`); the hardcoded id was removed from `manager.ts` and the scene asset.
+- #5: `LoLClient` uses its own HTTPS agent pinned to Riot's root CA (`src/lol/riot-cert.ts`); certificate rejections are logged instead of silently meaning "not in game".
+- #6: zod validation of renderer input (`src/gui/ipc-validate.ts`); `obsExe` and the OBS collection/profile/scene can no longer be set from the window; `session:open` limited to session folders; `sandbox: true`, navigation and new windows blocked.
+- Also fixed: the dashboard script never ran (`renderer.js` is an ES module but was loaded as a classic script).
+- Verified: 32 unit tests; the mock match through the CLI; the sandboxed GUI probed over DevTools (live state, markers, sessions, bad IPC rejected).
+- Still to check on a real game: the Riot-signed certificate is accepted (only the rejection path can be tested locally).
 
 **1. Core extraction**
 - Create `src/core/` and move `lol/`, `obs/`, `recorder.ts`, `store.ts` into it.

@@ -1,0 +1,11 @@
+{
+  // Typecheck-only config for tests and tool configs (never emits; tests stay out of dist/).
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "sourceMap": false
+  },
+  "include": ["src/**/*", "mock/**/*", "test/**/*", "vitest.config.ts"],
+  "exclude": ["src/gui/preload.ts"]
+}

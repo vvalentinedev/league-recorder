@@ -5,6 +5,7 @@ import { createConnection, createServer } from 'node:net';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { OBSWebSocket } from 'obs-websocket-js';
+import { pickMonitor, type MonitorItem } from './monitor.js';
 
 export const OBS_WS_TIMEOUT = 'OBS_WS_TIMEOUT';
 export const OBS_EXE_MISSING = 'OBS_EXE_MISSING';
@@ -159,7 +160,7 @@ async function ensureRecordingPath(root: string, profile: string, outDir: string
   if (process.platform !== 'win32') return;
   const ini = join(root, 'vendor/obs-portable/config/obs-studio/basic/profiles', profile, 'basic.ini');
   try {
-    let raw = await readFile(ini, 'utf8');
+    const raw = await readFile(ini, 'utf8');
     const winPath = abs.replaceAll('/', '\\');
     let patched = raw.replace(/^RecFilePath=.*$/gm, `RecFilePath=${winPath}`);
     if (/^RecEncoder=nvenc$/m.test(patched)) {
@@ -348,48 +349,35 @@ async function waitForWsPort(
   );
 }
 
-interface MonitorInfo {
-  monitorIndex?: number;
-  monitorName?: string;
-  monitorWidth?: number;
-  monitorHeight?: number;
-}
+const DISPLAY_FALLBACK_INPUT = 'Display Fallback';
 
-const PINNED_MONITOR_INDEX = 0;
-const PINNED_MONITOR_ID =
-  '\\\\?\\DISPLAY#MSI3BA0#7&1f9de4ae&0&UID260#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}';
-
+// Point the display-capture fallback at a monitor that exists on *this*
+// machine. Ids come from OBS itself (see ./monitor.ts) — never hardcoded.
 async function selectMonitor(url: string, password: string, requested: number): Promise<void> {
   const ws = new OBSWebSocket();
   try {
     await ws.connect(url, password, { rpcVersion: 1 });
-    const { monitors } = (await ws.call('GetMonitorList')) as { monitors: MonitorInfo[] };
-    if (!monitors?.length) {
-      console.log('[obs:managed] no monitors reported, keeping scene default');
-      return;
+    const { propertyItems } = (await ws.call('GetInputPropertiesListPropertyItems', {
+      inputName: DISPLAY_FALLBACK_INPUT,
+      propertyName: 'monitor_id',
+    })) as unknown as { propertyItems: MonitorItem[] };
+    const items = propertyItems ?? [];
+    console.log(
+      `[obs:managed] monitors: ${items.map((m, i) => `#${i} ${m.itemName}`).join(', ') || '(none reported)'}`,
+    );
+    if (requested >= items.length) {
+      console.warn(`[obs:managed] monitor #${requested} not in list, using primary (see list above)`);
     }
-    const list = monitors
-      .map((m) => `#${m.monitorIndex ?? '?'} ${m.monitorName ?? ''} ${m.monitorWidth ?? '?'}x${m.monitorHeight ?? '?'}`)
-      .join(', ');
-    console.log(`[obs:managed] monitors: ${list}`);
-    if (requested < 0) {
-      await ws.call('SetInputSettings', {
-        inputName: 'Display Fallback',
-        inputSettings: { monitor: PINNED_MONITOR_INDEX, monitor_id: PINNED_MONITOR_ID },
-      });
-      console.log(`[obs:managed] display fallback -> pinned monitor ${PINNED_MONITOR_INDEX}`);
-      return;
-    }
-    const available = monitors.map((m) => m.monitorIndex).filter((i): i is number => typeof i === 'number');
-    if (!available.includes(requested)) {
-      console.warn(`[obs:managed] monitor ${requested} not in list, keeping scene default (use --obs-monitor=N)`);
+    const pick = pickMonitor(items, requested);
+    if (!pick) {
+      console.log('[obs:managed] no usable monitor reported, keeping OBS default');
       return;
     }
     await ws.call('SetInputSettings', {
-      inputName: 'Display Fallback',
-      inputSettings: { monitor: requested },
+      inputName: DISPLAY_FALLBACK_INPUT,
+      inputSettings: { monitor_id: pick.itemValue },
     });
-    console.log(`[obs:managed] display fallback -> monitor ${requested}`);
+    console.log(`[obs:managed] display fallback -> ${pick.itemName}`);
   } finally {
     await ws.disconnect().catch(() => undefined);
   }

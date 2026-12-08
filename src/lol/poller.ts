@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { LoLClient, LoLNotInGameError } from './client.js';
+import { LoLCertificateError, LoLClient, LoLNotInGameError } from './client.js';
 import { summarizeEvent, toHighlightType, type LoLEvent, type Marker } from './types.js';
 
 export interface PollerOptions {
@@ -21,6 +21,7 @@ export class LoLPoller extends EventEmitter {
   private lastEventId = 0;
   private markerSeq = 0;
   private seenGameStart = false;
+  private certErrorLogged = false;
 
   constructor(
     private lol: LoLClient,
@@ -56,7 +57,15 @@ export class LoLPoller extends EventEmitter {
 
   private async tick(): Promise<void> {
     try {
-      const stats = await this.lol.getGameStats().catch(() => null);
+      const stats = await this.lol.getGameStats().catch((err: unknown) => {
+        // Connection refused etc. just means "no game". A certificate rejection
+        // would silently disable recording forever, so surface it (once).
+        if (err instanceof LoLCertificateError && !this.certErrorLogged) {
+          this.certErrorLogged = true;
+          console.error(`[lol] ${err.message}`);
+        }
+        return null;
+      });
       const nowInGame = stats !== null;
       if (nowInGame !== this.inGame) {
         this.inGame = nowInGame;

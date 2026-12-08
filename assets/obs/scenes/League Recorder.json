@@ -85,8 +85,6 @@
       "enabled": true,
       "muted": false,
       "settings": {
-        "monitor": 0,
-        "monitor_id": "\\\\?\\DISPLAY#MSI3BA0#7&1f9de4ae&0&UID260#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}",
         "cursor": true
       }
     }

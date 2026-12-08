@@ -63,6 +63,7 @@
       <pre id="log"></pre>
     </section>
 
-    <script src="./renderer.js"></script>
+    <!-- renderer.ts compiles to an ES module (it ends in `export {}`), so load it as one. -->
+    <script type="module" src="./renderer.js"></script>
   </body>
 </html>

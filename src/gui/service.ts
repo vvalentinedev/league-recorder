@@ -78,8 +78,6 @@ export class BackendService extends EventEmitter {
 
   async start(config: AppConfig): Promise<void> {
     if (this.h) return;
-    // Riot Live Client uses a self-signed cert on localhost.
-    process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
     this.markers = [];
     this.setState({
       running: false,
@@ -131,7 +129,7 @@ export class BackendService extends EventEmitter {
         this.setState({ lastError: short });
         this.emitEvent({ kind: 'error', message: hint, at: now() });
         await managed?.stop().catch(() => undefined);
-        throw new Error(short);
+        throw new Error(short, { cause: err });
       }
     }
 
@@ -146,7 +144,7 @@ export class BackendService extends EventEmitter {
       this.emitEvent({ kind: 'error', message: msg, at: now() });
       await managed?.stop().catch(() => undefined);
       this.h = null;
-      throw new Error(msg);
+      throw new Error(msg, { cause: err });
     }
     this.setState({ obsConnected: true });
     this.emitEvent({ kind: 'log', message: '[obs] connected', at: now() });
