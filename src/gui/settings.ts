@@ -21,6 +21,7 @@ export function defaultGuiSettings(): GuiSettings {
     outDir: './recordings',
     launchAtLogin: false,
     autoStartWatching: true,
+    retentionDays: 7,
   };
 }
 
@@ -46,6 +47,7 @@ function sanitize(raw: Partial<GuiSettings>): GuiSettings {
     outDir: typeof raw.outDir === 'string' && raw.outDir ? raw.outDir : d.outDir,
     launchAtLogin: Boolean(raw.launchAtLogin),
     autoStartWatching: raw.autoStartWatching === undefined ? true : Boolean(raw.autoStartWatching),
+    retentionDays: Math.min(365, Math.max(1, Math.round(num(raw.retentionDays, d.retentionDays)))),
   };
 }
 

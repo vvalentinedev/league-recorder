@@ -1,0 +1,171 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { LibrarySession, RecorderApi } from '../../gui/protocol.js';
+import { errorMessage, type BackendView } from '../backend';
+import { expiryLabel, formatBytes, formatClock, formatDay, formatTime, plural } from '../format';
+import { BookmarkIcon, FolderIcon, RefreshIcon } from '../icons';
+import { Player } from './Player';
+
+type Filter = 'all' | 'kept' | 'unkept';
+
+const FILTERS: [Filter, string][] = [
+  ['all', 'All'],
+  ['kept', 'Kept'],
+  ['unkept', 'Not kept'],
+];
+
+export function Recordings({ api, backend }: { api: RecorderApi; backend: BackendView }) {
+  const [sessions, setSessions] = useState<LibrarySession[] | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [filter, setFilter] = useState<Filter>('all');
+  const [error, setError] = useState<string | null>(null);
+
+  // Bumped by the refresh button and after deletions; the backend bumps libraryTick.
+  const [reloadTick, setReloadTick] = useState(0);
+  const refresh = useCallback(() => setReloadTick((t) => t + 1), []);
+  // While a match records, live markers change its marker count.
+  const liveTick = sessions?.some((s) => s.status === 'recording') ? backend.markerTick : 0;
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .listSessions()
+      .then((list) => {
+        if (!alive) return;
+        setSessions(list);
+        setError(null);
+      })
+      .catch((err: unknown) => alive && setError(errorMessage(err)));
+    return () => {
+      alive = false;
+    };
+  }, [api, backend.libraryTick, reloadTick, liveTick]);
+
+  const visible = useMemo(
+    () => (sessions ?? []).filter((s) => filter === 'all' || (filter === 'kept' ? s.kept : !s.kept)),
+    [sessions, filter],
+  );
+
+  // Keep a valid selection: the chosen session if it still exists, else the newest one.
+  const selected = sessions?.find((s) => s.id === selectedId) ?? visible[0] ?? null;
+
+  const replace = (next: LibrarySession) => setSessions((prev) => prev?.map((s) => (s.id === next.id ? next : s)) ?? prev);
+
+  const toggleKept = async (s: LibrarySession) => {
+    try {
+      replace(await api.setKept(s.id, !s.kept));
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  };
+
+  const totalBytes = (sessions ?? []).reduce((sum, s) => sum + (s.videoBytes ?? 0), 0);
+  const keptCount = (sessions ?? []).filter((s) => s.kept).length;
+
+  return (
+    <div className="recordings">
+      <aside className="list-pane">
+        <div className="list-head">
+          <div className="segmented">
+            {FILTERS.map(([id, label]) => (
+              <button key={id} className={filter === id ? 'active' : ''} onClick={() => setFilter(id)}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <button className="icon-btn" title="Refresh" onClick={refresh}>
+            <RefreshIcon />
+          </button>
+        </div>
+
+        {error && <div className="inline-error">{error}</div>}
+
+        <ul className="session-list">
+          {sessions === null && <li className="list-empty">Loading…</li>}
+          {sessions !== null && visible.length === 0 && (
+            <li className="list-empty">
+              {sessions.length === 0 ? 'No recordings yet. Matches are recorded automatically while watching.' : 'Nothing here.'}
+            </li>
+          )}
+          {visible.map((s) => (
+            <SessionRow
+              key={s.id}
+              session={s}
+              selected={selected?.id === s.id}
+              onSelect={() => setSelectedId(s.id)}
+              onToggleKept={() => void toggleKept(s)}
+            />
+          ))}
+        </ul>
+
+        <div className="list-foot">
+          <span>
+            {plural(sessions?.length ?? 0, 'recording')} · {keptCount} kept · {formatBytes(totalBytes)}
+          </span>
+          <button className="icon-btn" title="Open recordings folder" onClick={() => void api.openRecordings()}>
+            <FolderIcon />
+          </button>
+        </div>
+      </aside>
+
+      <section className="detail-pane">
+        {selected ? (
+          <Player
+            key={selected.id}
+            api={api}
+            summary={selected}
+            markerTick={backend.markerTick}
+            onKeptChange={replace}
+            onDeleted={() => {
+              setSelectedId(null);
+              refresh();
+            }}
+          />
+        ) : (
+          <div className="detail-empty">Select a recording to play it.</div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function SessionRow({
+  session: s,
+  selected,
+  onSelect,
+  onToggleKept,
+}: {
+  session: LibrarySession;
+  selected: boolean;
+  onSelect: () => void;
+  onToggleKept: () => void;
+}) {
+  const expiry = s.expiresAt ? expiryLabel(s.expiresAt) : null;
+  return (
+    <li className={selected ? 'session-row selected' : 'session-row'} onClick={onSelect}>
+      <div className="row-main">
+        <div className="row-title">
+          <span>{formatDay(s.startedAt)}</span>
+          <span className="muted">{formatTime(s.startedAt)}</span>
+        </div>
+        <div className="row-meta">
+          {s.status === 'recording' && <span className="tag recording">Recording</span>}
+          {s.status === 'partial' && <span className="tag warn">Incomplete</span>}
+          {s.durationSec !== null && <span>{formatClock(s.durationSec)}</span>}
+          <span>{plural(s.markerCount, 'marker')}</span>
+          {s.kept ? <span className="tag kept">Kept</span> : expiry && <span className={`tone-${expiry.tone}`}>{expiry.text}</span>}
+        </div>
+      </div>
+      <button
+        className={s.kept ? 'keep-toggle on' : 'keep-toggle'}
+        title={s.kept ? 'Kept: click to let it expire' : 'Keep this recording'}
+        aria-pressed={s.kept}
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggleKept();
+        }}
+      >
+        <BookmarkIcon filled={s.kept} />
+      </button>
+    </li>
+  );
+}

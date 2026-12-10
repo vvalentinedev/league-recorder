@@ -38,7 +38,7 @@ check(
 );
 check('Compiled main', 'dist/src/gui/main.js', 'run `npm run build` first');
 check('Compiled preload', 'dist/src/gui/preload.js', 'run `npm run build` first');
-check('Renderer HTML', 'dist/src/gui/renderer/index.html', 'run `npm run build` first');
+check('Renderer HTML', 'dist/renderer/index.html', 'run `npm run build` first');
 
 if (!ok) {
   console.log('[doctor] FAILED — fix the items above, then retry `npm run gui:dev`');

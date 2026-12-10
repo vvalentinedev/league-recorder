@@ -1,8 +1,7 @@
 // Validation for everything the renderer sends to the main process.
 // The renderer is treated as untrusted: a compromised page must not be able to
 // choose which executable we spawn, point the poller at a remote host, or open
-// arbitrary paths through the shell.
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+// arbitrary paths through the shell (session ids: src/core/media/library.ts).
 import { z } from 'zod';
 import type { GuiSettings } from './settings.js';
 
@@ -40,6 +39,7 @@ export const RendererSettingsSchema = z.object({
   obsVisible: z.boolean(),
   autoStartWatching: z.boolean(),
   launchAtLogin: z.boolean(),
+  retentionDays: int(1, 365),
 });
 
 export class IpcValidationError extends Error {}
@@ -52,28 +52,4 @@ export function mergeRendererSettings(current: GuiSettings, input: unknown): Gui
     throw new IpcValidationError(`Invalid settings — ${details}`);
   }
   return { ...current, ...parsed.data };
-}
-
-// Path of `target` relative to `dir`, or null if it escapes `dir`.
-// Case-insensitive on Windows; `..` segments are resolved first.
-function relativeInside(target: string, dir: string): string | null {
-  const norm = (p: string) => (process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p));
-  const rel = relative(norm(dir), norm(target));
-  if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null;
-  return rel;
-}
-
-/** True when `target` is `dir` itself or somewhere beneath it. */
-export function isInsideDir(target: string, dir: string): boolean {
-  return relativeInside(target, dir) !== null;
-}
-
-/** Validate a session directory sent by the renderer: strictly inside the recordings dir. */
-export function parseSessionDir(input: unknown, recordingsDir: string): string {
-  const dir = z.string().min(1).max(2048).safeParse(input);
-  if (!dir.success) throw new IpcValidationError('Invalid session path');
-  const abs = resolve(recordingsDir, dir.data);
-  const rel = relativeInside(abs, recordingsDir);
-  if (!rel) throw new IpcValidationError('Session path is outside the recordings folder');
-  return abs;
 }

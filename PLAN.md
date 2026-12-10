@@ -313,7 +313,7 @@ How the code on the `gui` branch (as of 2026-12-07) lines up with this blueprint
 | Event Bus / Logging | 🟡 | `BackendService` log buffer plus `console.log` everywhere. |
 | App Shell | 🟢 | Tray, single-instance lock, login item, admin relaunch, `--background` (`src/gui/main.ts`). Needs hardening. |
 | IPC / preload | 🟢 | Zero-runtime-import `protocol.ts` and the preload's `withTimeout` are the right pattern. Needs validation. |
-| Frontend | 🟡 | Vanilla TS dashboard (`src/gui/renderer/`), to be replaced by React. |
+| Frontend | 🟢 | React + Vite renderer (`src/renderer/`): Recordings (list + Player with marker timeline), Settings, Log. Dashboard view not built yet. |
 | Tooling | 🟢 | Since step 0: Electron 45, vitest, eslint, `npm run check`. |
 
 ### Known issues
@@ -369,10 +369,14 @@ Ordered, so every step leaves the app working. "Done when" is the exit check.
 - Files: `src/core/media/*`.
 - *Done when:* deleting `library.db` and restarting rebuilds it; an expired, non-kept session is removed; killing the app mid-match produces a `partial` session on the next start.
 
-**5. React renderer**
-- Vite build in `src/renderer/`.
-- Dashboard, Library, Player (`lr-media://` with range requests, marker timeline), Settings.
-- *Done when:* a recorded session plays in the Player and clicking a marker seeks to the right moment.
+**5. React renderer** — 🟡 mostly done (2026-12-09), pulled ahead of steps 1–4
+- ✅ Vite build in `src/renderer/` → `dist/renderer/`; `tsconfig.renderer.json`; react-hooks lint rules.
+- ✅ Library + Player: session list (filter All/Kept/Not kept), `<video>` over `lr-media://` (`src/gui/media-protocol.ts`, range requests, serves only `video.*` inside a session folder named by id), marker timeline and table (seek with 3 s lead-in), Keep toggle, Show in folder, Delete (native confirm; refused for the active session).
+- ✅ Settings and Log views. Live status and the start/stop toggle sit in the top bar.
+- ✅ Session reads/writes live in `src/core/media/library.ts` (no Electron imports): `listSessions`, `getSession`, `setKept`, `deleteSession`. Markers come from `markers.jsonl` (crash-safe) with `markers.json` as fallback. `kept` is stored in `meta.json` and survives finalization. Expiry is computed from the new `retentionDays` setting.
+- Stopgap for #4: markers without `videoTimeSec` are placed at `wallTime − startedAt`.
+- Still to do: the Dashboard view (current game, OBS health), retention actually deleting expired sessions (step 4), thumbnails, and the Vite dev server with hot reload.
+- *Done when:* a recorded session plays in the Player and clicking a marker seeks to the right moment. **Verified** with a real OBS recording (H.264/AAC MKV) and synthetic markers; the mock match flows live into the list.
 
 **6. UX extras**
 - Global bookmark hotkey, notifications, an event bus with rotating log files.

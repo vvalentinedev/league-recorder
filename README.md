@@ -81,7 +81,7 @@ All CLI flags (`npm run poc -- --help`):
 
 ```
 recordings/2026-09-05T.../
-  meta.json       # { id, startedAt, endedAt, markerCount, videoFile }
+  meta.json       # { id, startedAt, endedAt, markerCount, videoFile, kept? }
   video.mkv       # single session recording (moved here on stop)
   markers.json    # [{ seq, gameTime, wallTime, type, summary }]
   markers.jsonl   # one marker per line (tail-friendly)
@@ -109,3 +109,11 @@ npm run gui:bg    # build + run tray-only (background mode)
 ```
 
 Behavior: single instance (second launch focuses dashboard), closing the window hides to tray, `Launch at login` setting uses `--background`, unelevated by default with `Restart as admin` tray item for game capture. Settings persist to the Electron `userData` folder.
+
+The window is a React app (`src/renderer/`, built by Vite into `dist/renderer/`):
+
+- **Recordings**: every session, newest first, with duration, marker count and when it expires. The bookmark button (or **Keep** in the player) marks a session as kept, which is saved as `"kept": true` in its `meta.json`. Sessions that aren't kept show an expiry date (`retentionDays` after the match, 7 by default; set it in Settings). Automatic deletion of expired sessions is not implemented yet (roadmap step 4).
+- **Player**: plays the session video through the `lr-media://` protocol (range requests, so seeking works). The timeline and the marker table jump to an event with 3 s of lead-in. **Show in folder** and **Delete** (with a native confirmation) are next to it.
+- **Settings** and **Log** replace the old dashboard cards.
+
+Run the whole flow without League or OBS: set **Mock OBS** and Live Client URL `http://127.0.0.1:2998` in Settings, start `npm run mock:lol`, then **Start watching**.
