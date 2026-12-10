@@ -7,6 +7,8 @@ import { appendMarker, createSession, finalizeSession, type Session } from './st
 export interface RecorderOptions {
   outDir: string;
   stopDelaySec: number;
+  /** Called after a session folder is created or finalized. */
+  onSessionChanged?: (id: string) => void;
 }
 
 export class Recorder {
@@ -21,6 +23,11 @@ export class Recorder {
     private obs: IObsClient,
     private opts: RecorderOptions,
   ) {}
+
+  /** Id of the session folder being written, if any. */
+  currentSessionId(): string | null {
+    return this.session?.id ?? null;
+  }
 
   attach(): void {
     this.poller.on('phase', async (inGame) => {
@@ -70,6 +77,7 @@ export class Recorder {
       if (this.pendingMarkers.length) console.log(`[recorder] flushed ${this.pendingMarkers.length} buffered marker(s)`);
       this.pendingMarkers = [];
       console.log(`[recorder] ● recording started (${reason})`);
+      this.opts.onSessionChanged?.(this.session.id);
     } catch (err) {
       console.error(`[recorder] StartRecord failed: ${(err as Error).message}`);
     } finally {
@@ -106,7 +114,9 @@ export class Recorder {
           markerCount: this.session.markers.length,
           videoFile,
         });
+        const id = this.session.id;
         this.session = null;
+        this.opts.onSessionChanged?.(id);
       }
       console.log(`[recorder] ■ recording stopped (${reason})`);
     }

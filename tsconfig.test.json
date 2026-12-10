@@ -6,6 +6,6 @@
     "declaration": false,
     "sourceMap": false
   },
-  "include": ["src/**/*", "mock/**/*", "test/**/*", "vitest.config.ts"],
-  "exclude": ["src/gui/preload.ts"]
+  "include": ["src/**/*", "mock/**/*", "test/**/*", "vitest.config.ts", "vite.config.ts"],
+  "exclude": ["src/gui/preload.ts", "src/renderer/**/*.tsx"]
 }

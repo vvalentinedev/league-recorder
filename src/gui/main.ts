@@ -1,14 +1,25 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, stat } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, Tray, Menu, ipcMain, shell, dialog, nativeImage } from 'electron';
+import { z } from 'zod';
+import {
+  deleteSession,
+  getSession,
+  listSessions,
+  sessionDir,
+  setKept,
+  type LibraryOptions,
+} from '../core/media/library.js';
 import { BackendService, type ServiceGuiEvent } from './service.js';
 import { loadGuiSettings, saveGuiSettings, type GuiSettings } from './settings.js';
-import { mergeRendererSettings, parseSessionDir } from './ipc-validate.js';
+import { mergeRendererSettings } from './ipc-validate.js';
+import { handleMediaProtocol, registerMediaScheme } from './media-protocol.js';
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
+registerMediaScheme();
 
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -46,18 +57,10 @@ function findAppRoot(): string {
   return app.getAppPath();
 }
 
-function resourceCandidates(rel: string): string[] {
-  const root = findAppRoot();
-  return [
-    join(moduleDir(), 'renderer', rel),
-    join(root, 'dist', 'src', 'gui', 'renderer', rel),
-    join(root, 'src', 'gui', 'renderer', rel),
-  ];
-}
-
+// The renderer is built by Vite into dist/renderer (see vite.config.ts).
 function resolveResource(rel: string): string | null {
-  for (const c of resourceCandidates(rel)) if (existsSync(c)) return c;
-  return null;
+  const p = join(findAppRoot(), 'dist', 'renderer', rel);
+  return existsSync(p) ? p : null;
 }
 
 function preloadPath(): string {
@@ -83,9 +86,13 @@ async function createWindow(): Promise<BrowserWindow> {
     return win;
   }
   win = new BrowserWindow({
-    width: 980,
-    height: 720,
+    width: 1280,
+    height: 800,
+    minWidth: 900,
+    minHeight: 560,
     title: 'League Recorder',
+    backgroundColor: '#16181c',
+    autoHideMenuBar: true,
     show: false,
     webPreferences: {
       preload: preloadPath(),
@@ -99,7 +106,7 @@ async function createWindow(): Promise<BrowserWindow> {
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   const html = resolveResource('index.html');
   if (html) await win.loadFile(html);
-  else await win.loadURL(`data:text/html,<h1>League Recorder</h1><p>renderer index.html not found</p>`);
+  else await win.loadURL(`data:text/html,<h1>League Recorder</h1><p>renderer not built: run npm run build</p>`);
   win.once('ready-to-show', () => win?.show());
   if (process.argv.includes('--devtools')) {
     win.webContents.openDevTools({ mode: 'detach' });
@@ -239,45 +246,15 @@ async function quitApp(): Promise<void> {
   app.quit();
 }
 
-interface SessionSummary {
-  id: string;
-  dir: string;
-  markerCount: number;
-  startedAt?: string;
-  endedAt?: string;
-  videoFile?: string;
+function libraryOptions(): LibraryOptions {
+  return {
+    recordingsDir: resolveOutDir(),
+    retentionDays: settings?.retentionDays ?? 7,
+    activeId: service.activeSessionId(),
+  };
 }
 
-async function listSessions(): Promise<SessionSummary[]> {
-  const outDir = resolveOutDir();
-  const entries = await readdir(outDir).catch(() => [] as string[]);
-  const out: SessionSummary[] = [];
-  for (const e of entries) {
-    const dir = join(outDir, e);
-    const st = await stat(dir).catch(() => null);
-    if (!st?.isDirectory()) continue;
-    const metaRaw = await readFile(join(dir, 'meta.json'), 'utf8').catch(() => null);
-    if (metaRaw) {
-      try {
-        const m = JSON.parse(metaRaw) as Record<string, unknown>;
-        out.push({
-          id: String(m['id'] ?? e),
-          dir,
-          markerCount: Number(m['markerCount'] ?? 0),
-          startedAt: typeof m['startedAt'] === 'string' ? m['startedAt'] : undefined,
-          endedAt: typeof m['endedAt'] === 'string' ? m['endedAt'] : undefined,
-          videoFile: typeof m['videoFile'] === 'string' ? m['videoFile'] : undefined,
-        });
-        continue;
-      } catch {
-        /* fall through */
-      }
-    }
-    out.push({ id: e, dir, markerCount: 0 });
-  }
-  out.sort((a, b) => (a.id < b.id ? 1 : -1));
-  return out.slice(0, 50);
-}
+const keptArg = z.boolean();
 
 function setupIpc(): void {
   ipcMain.handle('settings:get', () => settings);
@@ -302,21 +279,39 @@ function setupIpc(): void {
     await stopWatching();
     return service.getState();
   });
-  ipcMain.handle('sessions:list', () => listSessions());
-  ipcMain.handle('session:open', async (_e, dir: unknown) => {
-    // shell.openPath also *executes* files, so only session folders are allowed.
-    const abs = parseSessionDir(dir, resolveOutDir());
-    const st = await stat(abs).catch(() => null);
-    if (!st?.isDirectory()) throw new Error('Session folder not found');
-    return shell.openPath(abs);
+  ipcMain.handle('library:list', () => listSessions(libraryOptions()));
+  ipcMain.handle('library:get', (_e, id: unknown) => getSession(libraryOptions(), id));
+  ipcMain.handle('library:setKept', (_e, id: unknown, kept: unknown) =>
+    setKept(libraryOptions(), id, keptArg.parse(kept)),
+  );
+  ipcMain.handle('library:delete', async (e, id: unknown) => {
+    const opts = libraryOptions();
+    sessionDir(opts.recordingsDir, id); // validate before asking
+    const parent = BrowserWindow.fromWebContents(e.sender);
+    const options: Electron.MessageBoxOptions = {
+      type: 'warning',
+      buttons: ['Delete', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+      title: 'Delete recording',
+      message: 'Delete this recording?',
+      detail: 'The video and its markers are removed from disk. This cannot be undone.',
+    };
+    const choice = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+    if (choice.response !== 0) return false;
+    await deleteSession(opts, id);
+    return true;
+  });
+  ipcMain.handle('library:reveal', async (_e, id: unknown) => {
+    // Opens the folder itself (shell.openPath would also *run* a file), only ever a session folder.
+    const dir = sessionDir(resolveOutDir(), id);
+    const err = await shell.openPath(dir);
+    if (err) throw new Error(err);
   });
   ipcMain.handle('folder:openRecordings', async () => {
     const dir = resolveOutDir();
     await mkdir(dir, { recursive: true });
     return shell.openPath(dir);
-  });
-  ipcMain.handle('app:showHelp', async () => {
-    await shell.openExternal(pathToFileURL(resolveResource('index.html') ?? '').toString());
   });
 }
 
@@ -335,6 +330,7 @@ async function boot(): Promise<void> {
   settings = await loadGuiSettings(settingsPath());
   if (!isAbsolute(settings.outDir)) settings.outDir = resolve(findAppRoot(), settings.outDir);
   await applyLoginItem();
+  handleMediaProtocol(resolveOutDir);
   setupIpc();
   setupTray();
   service.onEvent((e) => {

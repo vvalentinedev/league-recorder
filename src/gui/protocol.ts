@@ -15,19 +15,38 @@ export interface ServiceState {
 }
 
 export interface ServiceGuiEvent {
-  kind: 'log' | 'phase' | 'game-start' | 'marker' | 'game-end' | 'state' | 'error';
+  // 'library': a session was created or finalized; the renderer refetches the list.
+  kind: 'log' | 'phase' | 'game-start' | 'marker' | 'game-end' | 'state' | 'error' | 'library';
   message: string;
   at: string;
   data?: unknown;
 }
 
-export interface SessionSummary {
+/** One session in the Library list. */
+export interface LibrarySession {
   id: string;
-  dir: string;
+  startedAt: string;
+  endedAt: string | null;
+  durationSec: number | null;
   markerCount: number;
-  startedAt?: string;
-  endedAt?: string;
-  videoFile?: string;
+  hasVideo: boolean;
+  videoBytes: number | null;
+  kept: boolean;
+  /** When retention may remove it; null when kept or still recording. */
+  expiresAt: string | null;
+  /** partial: never finalized (the app stopped mid-match). */
+  status: 'recording' | 'ready' | 'partial';
+}
+
+export interface SessionMarker extends MarkerData {
+  /** Seconds from the start of the video. */
+  videoTimeSec: number;
+}
+
+export interface SessionDetail extends LibrarySession {
+  markers: SessionMarker[];
+  /** lr-media:// URL of the video, or null when the session has none. */
+  mediaUrl: string | null;
 }
 
 // Structural copy of lol Marker for the preload bridge (preload must not
@@ -60,4 +79,25 @@ export interface SettingsData {
   outDir: string;
   launchAtLogin: boolean;
   autoStartWatching: boolean;
+  /** Days before a session that isn't kept expires. */
+  retentionDays: number;
+}
+
+/** The API the preload exposes as window.leagueRecorder. */
+export interface RecorderApi {
+  getSettings(): Promise<SettingsData>;
+  saveSettings(s: SettingsData): Promise<SettingsData>;
+  getState(): Promise<ServiceState>;
+  getLogs(): Promise<ServiceGuiEvent[]>;
+  getMarkers(): Promise<MarkerData[]>;
+  start(): Promise<ServiceState>;
+  stop(): Promise<ServiceState>;
+  listSessions(): Promise<LibrarySession[]>;
+  getSession(id: string): Promise<SessionDetail>;
+  setKept(id: string, kept: boolean): Promise<LibrarySession>;
+  /** Asks for confirmation in a native dialog; resolves false if the user cancels. */
+  deleteSession(id: string): Promise<boolean>;
+  revealSession(id: string): Promise<void>;
+  openRecordings(): Promise<string>;
+  onEvent(cb: (e: ServiceGuiEvent) => void): () => void;
 }

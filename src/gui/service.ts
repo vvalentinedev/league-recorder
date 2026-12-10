@@ -67,6 +67,11 @@ export class BackendService extends EventEmitter {
     return [...this.markers];
   }
 
+  /** The session folder the recorder is writing, if any (not state.sessionId, which is only a label). */
+  activeSessionId(): string | null {
+    return this.h?.recorder.currentSessionId() ?? null;
+  }
+
   isRunning(): boolean {
     return this.h !== null;
   }
@@ -133,7 +138,11 @@ export class BackendService extends EventEmitter {
       }
     }
 
-    const recorder = new Recorder(poller, obs, { outDir: config.outDir, stopDelaySec: config.stopDelaySec });
+    const recorder = new Recorder(poller, obs, {
+      outDir: config.outDir,
+      stopDelaySec: config.stopDelaySec,
+      onSessionChanged: (id) => this.emitEvent({ kind: 'library', message: `session ${id} updated`, at: now(), data: { id } }),
+    });
     this.h = { poller, obs, recorder, managed, config, obsTimer: null };
 
     try {

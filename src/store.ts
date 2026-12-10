@@ -1,4 +1,4 @@
-import { mkdir, writeFile, appendFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Marker } from './lol/types.js';
 
@@ -30,12 +30,17 @@ export async function finalizeSession(
   session: Session,
   info: { endedAt: string; markerCount: number; videoFile?: string },
 ): Promise<void> {
+  // The user may have marked the session Kept while it was recording.
+  const prev = await readFile(join(session.dir, 'meta.json'), 'utf8')
+    .then((raw) => JSON.parse(raw) as { kept?: unknown })
+    .catch(() => ({}) as { kept?: unknown });
   const meta = {
     id: session.id,
     startedAt: session.startedAt,
     endedAt: info.endedAt,
     markerCount: info.markerCount,
     ...(info.videoFile ? { videoFile: info.videoFile } : {}),
+    ...(prev.kept === true ? { kept: true } : {}),
   };
   await writeFile(join(session.dir, 'meta.json'), JSON.stringify(meta, null, 2));
   console.log(`[store] session ${session.id} finalized (${info.markerCount} markers)`);

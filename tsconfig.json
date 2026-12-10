@@ -17,5 +17,6 @@
   "include": ["src/**/*", "mock/**/*"],
   // Preload is compiled separately as CommonJS (Electron ignores
   // "type": "module" for .js preloads, so ESM output would fail to load).
-  "exclude": ["src/gui/preload.ts"]
+  // The renderer is built by Vite and typechecked by tsconfig.renderer.json.
+  "exclude": ["src/gui/preload.ts", "src/renderer"]
 }
