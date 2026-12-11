@@ -7,9 +7,11 @@ Records your League of Legends matches automatically, with markers for kills, ob
 Needs Windows 10 (1803) or newer and [Node.js 22+](https://nodejs.org/).
 
 ```powershell
-npm install -g github:<owner>/league-recorder
+npm install -g https://github.com/<owner>/league-recorder/releases/download/v0.1.0/league-recorder-0.1.0.tgz
 league-recorder
 ```
+
+(Use the `.tgz` link from the latest release. Installing straight from the repository, `npm install -g github:...`, does not work: npm's global install of a git package that needs building links to a temporary folder that it then deletes.)
 
 The first time it starts watching, the app downloads OBS Studio 31.1.2 (about 180 MB, checked against the release's SHA-256) into `%LOCALAPPDATA%\league-recorder\obs`. After that, play a match: it's recorded automatically.
 
@@ -17,7 +19,7 @@ The first time it starts watching, the app downloads OBS Studio 31.1.2 (about 18
 - **Tray:** closing the window keeps the app running in the tray. Use the tray icon to reopen or quit it. **Launch at login** is in Settings.
 - **Game capture:** without admin rights OBS may fall back to window or display capture. Use the tray's **Restart as admin** if recordings come out black.
 - **Problems?** Run `league-recorder --doctor`, which checks the install and lists where files are kept. Logs are in `%LOCALAPPDATA%\league-recorder\logs`.
-- **Update:** run the same `npm install -g` command again. **Uninstall:** `npm uninstall -g league-recorder`, then delete `%LOCALAPPDATA%\league-recorder` and `%APPDATA%\league-recorder` (your recordings stay where they are).
+- **Update:** run `npm install -g` with the newer release's link. **Uninstall:** `npm uninstall -g league-recorder`, then delete `%LOCALAPPDATA%\league-recorder` and `%APPDATA%\league-recorder` (your recordings stay where they are).
 
 `league-recorder --help` lists the other options (`--background` starts in the tray only).
 
@@ -132,6 +134,8 @@ npm run gui:bg    # build + run tray-only (background mode)
 ```
 
 Behavior: single instance (second launch focuses dashboard), closing the window hides to tray, `Launch at login` setting registers `electron.exe <app folder> --background` under `HKCU\...\Run`, unelevated by default with `Restart as admin` tray item for game capture. Settings persist to `%APPDATA%\league-recorder\settings.json`; the main-process log goes to `%LOCALAPPDATA%\league-recorder\logs\main.log`.
+
+**Publishing a release** (what testers install): `npm pack` builds the app and writes `league-recorder-<version>.tgz` (about 150 kB: only the built app, assets and the doctor). Attach it to a GitHub release, e.g. `gh release create v0.1.0 league-recorder-0.1.0.tgz`, and share the asset's download link. Bump `version` in `package.json` for each release.
 
 To try the packaged install without touching your global npm: `npm pack`, then `npm install -g --prefix <some folder> <the .tgz>` and run `<some folder>\league-recorder.cmd`.
 
