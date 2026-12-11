@@ -171,11 +171,28 @@ async function collectSessionVideo(outputPath: string, sessionDir: string): Prom
   }
   const dest = join(sessionDir, `video${extname(outputPath) || '.mkv'}`);
   try {
-    await rename(outputPath, dest);
+    await renameWhenFree(outputPath, dest);
     console.log(`[recorder] video -> ${dest}`);
     return dest;
   } catch (err) {
     console.warn(`[recorder] video move failed (kept at ${outputPath}): ${(err as Error).message}`);
     return outputPath;
+  }
+}
+
+const LOCKED = new Set(['EBUSY', 'EPERM', 'EACCES']);
+
+/** OBS may still hold the file for a moment after its size settles (Windows: EBUSY). */
+async function renameWhenFree(from: string, to: string, timeoutMs = 30000): Promise<void> {
+  const start = Date.now();
+  for (;;) {
+    try {
+      await rename(from, to);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code ?? '';
+      if (!LOCKED.has(code) || Date.now() - start > timeoutMs) throw err;
+      await new Promise((r) => setTimeout(r, 500));
+    }
   }
 }
