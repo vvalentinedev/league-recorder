@@ -1,10 +1,10 @@
 // Note: this file is compiled as CommonJS (tsconfig.preload.json) because
 // Electron ignores "type": "module" for .js preloads — ESM output fails to load.
 import { contextBridge, ipcRenderer } from 'electron';
-import type { RecorderApi, ServiceGuiEvent } from './protocol.js';
+import type { RecorderApi, ServiceGuiEvent, SettingsData } from './protocol.js';
 
 // Never hang silently if the main-process handler is missing: fail loudly after 10s.
-// Deletion waits on a native confirmation dialog, so it gets no timeout.
+// Deleting (and saving settings that delete) waits on a native confirmation dialog, so those get no timeout.
 function withTimeout<T>(channel: string, p: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
@@ -20,7 +20,7 @@ const invoke = <T>(channel: string, ...args: unknown[]): Promise<T> =>
 
 const api: RecorderApi = {
   getSettings: () => invoke('settings:get'),
-  saveSettings: (s) => invoke('settings:save', s),
+  saveSettings: (s) => ipcRenderer.invoke('settings:save', s) as Promise<SettingsData>,
   getState: () => invoke('recorder:getState'),
   getLogs: () => invoke('recorder:getLogs'),
   getMarkers: () => invoke('recorder:getMarkers'),
@@ -32,6 +32,7 @@ const api: RecorderApi = {
   deleteSession: (id) => ipcRenderer.invoke('library:delete', id) as Promise<boolean>,
   revealSession: (id) => invoke('library:reveal', id),
   openRecordings: () => invoke('folder:openRecordings'),
+  getStorage: () => invoke('library:storage'),
   onEvent: (cb) => {
     const listener = (_e: unknown, ev: ServiceGuiEvent): void => cb(ev);
     ipcRenderer.on('recorder:event', listener as (...args: unknown[]) => void);

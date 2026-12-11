@@ -5,7 +5,7 @@ league-recorder is divided into a background process that manages the recordings
 ## Goals
 - **Zero configuration**: install, play, and the match is recorded. No OBS install or setup on the user's side.
 - **Highlight markers**: kills, objectives and other events are timestamped and shown on the video timeline.
-- **Retention by default**: recordings expire after 7 days (configurable). The user can mark any session as **Kept** to save it forever.
+- **Retention by default**: recordings are deleted after 48 hours or once they pass 50 GB, oldest first (both configurable). The user can mark any session as **Kept** to save it forever.
 - **Background first**: lives in the system tray, starts at login, and opening the window is optional.
 - **Light footprint**: OBS runs only while the League client is open. Recording uses the GPU's hardware encoder (NVENC / AMF / QuickSync, falling back to x264) with Low/Medium/High presets.
 - **Playable and crash-safe**: records directly to hybrid/fragmented MP4. The file survives a crash and plays in the app without conversion.
@@ -146,11 +146,12 @@ Collects and manages the output media: organizing, indexing, serving it for view
 - **Rebuildable:** on boot it rescans `recordings/`, reconciles with the DB, and drops rows whose folder is gone. Deleting the DB loses nothing.
 
 **3. Retention**:
-- Runs on boot and then every hour.
-- Deletes sessions where `kept = false` and `endedAt + retentionDays < now` (default **7 days**, configurable).
-- **Never** touches a session in RECORDING / STOPPING / FINALIZING.
-- Optional disk-space cap: delete the oldest non-kept sessions first.
-- The GUI shows each session's expiry ("expires in 3d") and a Keep toggle.
+- ✅ Done (2026-12-10): `src/core/media/storage.ts` (pure policy), `housekeeping.ts` (applies it), `src/gui/housekeeper.ts` (scheduling, warnings).
+- Runs on boot, after each match is saved, before each recording starts, when the limits change, and every hour.
+- Deletes sessions where `kept = false` and `endedAt + maxAgeHours < now` (default **48 h**), then the oldest non-kept sessions until they fit under `maxStorageGb` (default **50 GB**). Same model as Outplayed and Medal.
+- **Never** touches kept sessions or the one being recorded. Tightening the limits in Settings asks before deleting.
+- Disk space: warns when the next match may not fit, refuses to start under 2 GB free, stops a running recording under 2 GB.
+- The GUI shows each session's expiry, a Keep toggle, and a usage bar.
 
 **4. Post-processing (the FINALIZING step)**:
 - Move the video into the session folder.
@@ -364,7 +365,7 @@ Ordered, so every step leaves the app working. "Done when" is the exit check.
 **4. Media Management**
 - The `meta.json` v1 + `markers.jsonl` format.
 - The `node:sqlite` Library with rescan.
-- Retention (with fake-clock tests).
+- ✅ Retention (with fake-clock tests).
 - Crash recovery.
 - Files: `src/core/media/*`.
 - *Done when:* deleting `library.db` and restarting rebuilds it; an expired, non-kept session is removed; killing the app mid-match produces a `partial` session on the next start.
@@ -373,9 +374,9 @@ Ordered, so every step leaves the app working. "Done when" is the exit check.
 - ✅ Vite build in `src/renderer/` → `dist/renderer/`; `tsconfig.renderer.json`; react-hooks lint rules.
 - ✅ Library + Player: session list (filter All/Kept/Not kept), `<video>` over `lr-media://` (`src/gui/media-protocol.ts`, range requests, serves only `video.*` inside a session folder named by id), marker timeline and table (seek with 3 s lead-in), Keep toggle, Show in folder, Delete (native confirm; refused for the active session).
 - ✅ Settings and Log views. Live status and the start/stop toggle sit in the top bar.
-- ✅ Session reads/writes live in `src/core/media/library.ts` (no Electron imports): `listSessions`, `getSession`, `setKept`, `deleteSession`. Markers come from `markers.jsonl` (crash-safe) with `markers.json` as fallback. `kept` is stored in `meta.json` and survives finalization. Expiry is computed from the new `retentionDays` setting.
+- ✅ Session reads/writes live in `src/core/media/library.ts` (no Electron imports): `listSessions`, `getSession`, `setKept`, `deleteSession`. Markers come from `markers.jsonl` (crash-safe) with `markers.json` as fallback. `kept` is stored in `meta.json` and survives finalization. Expiry is computed from the `maxAgeHours` setting.
 - Stopgap for #4: markers without `videoTimeSec` are placed at `wallTime − startedAt`.
-- Still to do: the Dashboard view (current game, OBS health), retention actually deleting expired sessions (step 4), thumbnails, and the Vite dev server with hot reload.
+- Still to do: the Dashboard view (current game, OBS health), thumbnails, and the Vite dev server with hot reload.
 - *Done when:* a recorded session plays in the Player and clicking a marker seeks to the right moment. **Verified** with a real OBS recording (H.264/AAC MKV) and synthetic markers; the mock match flows live into the list.
 
 **6. UX extras**

@@ -3,7 +3,7 @@
 // choose which executable we spawn, point the poller at a remote host, or open
 // arbitrary paths through the shell (session ids: src/core/media/library.ts).
 import { z } from 'zod';
-import type { GuiSettings } from './settings.js';
+import { MAX_AGE_HOURS, MAX_STORAGE_GB, type GuiSettings } from './settings.js';
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
@@ -39,7 +39,8 @@ export const RendererSettingsSchema = z.object({
   obsVisible: z.boolean(),
   autoStartWatching: z.boolean(),
   launchAtLogin: z.boolean(),
-  retentionDays: int(1, 365),
+  maxAgeHours: int(1, MAX_AGE_HOURS),
+  maxStorageGb: int(1, MAX_STORAGE_GB),
 });
 
 export class IpcValidationError extends Error {}

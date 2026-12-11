@@ -4,6 +4,11 @@ import type { SettingsData } from './protocol.js';
 
 export type GuiSettings = SettingsData;
 
+export const MAX_AGE_HOURS = 24 * 365;
+export const MAX_STORAGE_GB = 100_000;
+
+const clampInt = (n: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(n)));
+
 export function defaultGuiSettings(): GuiSettings {
   return {
     obsPort: 4455,
@@ -21,7 +26,8 @@ export function defaultGuiSettings(): GuiSettings {
     outDir: './recordings',
     launchAtLogin: false,
     autoStartWatching: true,
-    retentionDays: 7,
+    maxAgeHours: 48,
+    maxStorageGb: 50,
   };
 }
 
@@ -47,7 +53,8 @@ function sanitize(raw: Partial<GuiSettings>): GuiSettings {
     outDir: typeof raw.outDir === 'string' && raw.outDir ? raw.outDir : d.outDir,
     launchAtLogin: Boolean(raw.launchAtLogin),
     autoStartWatching: raw.autoStartWatching === undefined ? true : Boolean(raw.autoStartWatching),
-    retentionDays: Math.min(365, Math.max(1, Math.round(num(raw.retentionDays, d.retentionDays)))),
+    maxAgeHours: clampInt(num(raw.maxAgeHours, d.maxAgeHours), 1, MAX_AGE_HOURS),
+    maxStorageGb: clampInt(num(raw.maxStorageGb, d.maxStorageGb), 1, MAX_STORAGE_GB),
   };
 }
 

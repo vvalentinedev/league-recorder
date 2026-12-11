@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { LibrarySession, RecorderApi } from '../../gui/protocol.js';
+import type { LibrarySession, RecorderApi, StorageInfo } from '../../gui/protocol.js';
 import { errorMessage, type BackendView } from '../backend';
 import { expiryLabel, formatBytes, formatClock, formatDay, formatTime, plural } from '../format';
 import { BookmarkIcon, FolderIcon, RefreshIcon } from '../icons';
@@ -58,9 +58,6 @@ export function Recordings({ api, backend }: { api: RecorderApi; backend: Backen
     }
   };
 
-  const totalBytes = (sessions ?? []).reduce((sum, s) => sum + (s.videoBytes ?? 0), 0);
-  const keptCount = (sessions ?? []).filter((s) => s.kept).length;
-
   return (
     <div className="recordings">
       <aside className="list-pane">
@@ -98,9 +95,7 @@ export function Recordings({ api, backend }: { api: RecorderApi; backend: Backen
         </ul>
 
         <div className="list-foot">
-          <span>
-            {plural(sessions?.length ?? 0, 'recording')} · {keptCount} kept · {formatBytes(totalBytes)}
-          </span>
+          <StorageMeter storage={backend.storage} count={sessions?.length ?? 0} />
           <button className="icon-btn" title="Open recordings folder" onClick={() => void api.openRecordings()}>
             <FolderIcon />
           </button>
@@ -124,6 +119,30 @@ export function Recordings({ api, backend }: { api: RecorderApi; backend: Backen
           <div className="detail-empty">Select a recording to play it.</div>
         )}
       </section>
+    </div>
+  );
+}
+
+function StorageMeter({ storage, count }: { storage: StorageInfo | null; count: number }) {
+  if (!storage) return <span>{plural(count, 'recording')}</span>;
+  const { usedBytes, maxStorageBytes, keptBytes, freeBytes, maxAgeHours, level } = storage;
+  const pct = Math.min(100, (usedBytes / maxStorageBytes) * 100);
+  const tone = level !== 'ok' ? level : pct >= 90 ? 'full' : 'ok';
+  const extra = [keptBytes > 0 && `${formatBytes(keptBytes)} kept`, freeBytes !== null && `${formatBytes(freeBytes)} free`].filter(Boolean);
+  return (
+    <div
+      className="storage"
+      title={`Recordings you haven't kept are deleted ${maxAgeHours} hours after the match, or sooner once they pass ${formatBytes(maxStorageBytes)} (oldest first).`}
+    >
+      <div className="storage-text">
+        <span>
+          {formatBytes(usedBytes)} of {formatBytes(maxStorageBytes)}
+        </span>
+        <span>{extra.join(' · ')}</span>
+      </div>
+      <div className={`meter ${tone}`}>
+        <div style={{ width: `${pct}%` }} />
+      </div>
     </div>
   );
 }

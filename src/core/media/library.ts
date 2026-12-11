@@ -4,10 +4,12 @@
 import { readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { LibrarySession, SessionDetail, SessionMarker } from '../../gui/protocol.js';
+import { expiryFor } from './storage.js';
 
 export interface LibraryOptions {
   recordingsDir: string;
-  retentionDays: number;
+  /** Recordings that aren't kept expire this many hours after they end. */
+  maxAgeHours: number;
   /** The session the recorder is writing right now, if any. */
   activeId?: string | null;
   now?: () => Date;
@@ -15,7 +17,6 @@ export interface LibraryOptions {
 
 export class LibraryError extends Error {}
 
-const DAY_MS = 86_400_000;
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const VIDEO_FILE = /^video\.(mp4|mkv|webm|mov)$/i;
 
@@ -105,11 +106,7 @@ async function summarize(dir: string, id: string, meta: Meta, opts: LibraryOptio
   const end = endedAt ? Date.parse(endedAt) : NaN;
   const durationSec = Number.isFinite(end) && Number.isFinite(start) ? Math.max(0, Math.round((end - start) / 1000)) : null;
 
-  let expiresAt: string | null = null;
-  if (!kept && status !== 'recording') {
-    const base = Number.isFinite(end) ? end : start;
-    if (Number.isFinite(base)) expiresAt = new Date(base + opts.retentionDays * DAY_MS).toISOString();
-  }
+  const expiresAt = expiryFor({ startedAt, endedAt, kept, status }, opts.maxAgeHours);
 
   const markerCount = typeof meta.markerCount === 'number' ? meta.markerCount : (await readMarkers(dir)).length;
 

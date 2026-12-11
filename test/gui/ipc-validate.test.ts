@@ -15,7 +15,8 @@ const valid = {
   obsVisible: false,
   autoStartWatching: true,
   launchAtLogin: true,
-  retentionDays: 14,
+  maxAgeHours: 48,
+  maxStorageGb: 50,
 };
 
 describe('mergeRendererSettings', () => {
@@ -50,7 +51,9 @@ describe('mergeRendererSettings', () => {
     ['negative stop delay', { stopDelaySec: -1 }],
     ['empty outDir', { outDir: '   ' }],
     ['non-boolean flag', { mockObs: 'yes' }],
-    ['zero retention', { retentionDays: 0 }],
+    ['zero age limit', { maxAgeHours: 0 }],
+    ['fractional size limit', { maxStorageGb: 1.5 }],
+    ['missing size limit', { maxStorageGb: undefined }],
   ])('rejects %s', (_label, patch) => {
     expect(() => mergeRendererSettings(current, { ...valid, ...patch })).toThrow(IpcValidationError);
   });

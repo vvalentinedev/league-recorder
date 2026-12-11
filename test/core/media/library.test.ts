@@ -36,7 +36,7 @@ const marker = (seq: number, wallTime: string, extra: Record<string, unknown> = 
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'lr-lib-'));
-  opts = { recordingsDir: root, retentionDays: 7 };
+  opts = { recordingsDir: root, maxAgeHours: 7 * 24 };
 });
 
 afterEach(async () => {

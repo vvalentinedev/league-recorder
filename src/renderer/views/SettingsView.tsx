@@ -68,9 +68,15 @@ export function SettingsView({ api }: { api: RecorderApi }) {
     <div className="page settings">
       <Section title="Recordings">
         <Field label="Recordings folder">{text('outDir')}</Field>
-        <Field label="Keep recordings for (days)" hint="Recordings you haven't kept expire after this many days.">
-          {num('retentionDays', 1, 365)}
-        </Field>
+        <div className="field-row">
+          <Field label="Delete recordings after (hours)" hint="Counted from the end of the match.">
+            {num('maxAgeHours', 1, 8760)}
+          </Field>
+          <Field label="Storage limit (GB)" hint="Over the limit, the oldest recordings are deleted first.">
+            {num('maxStorageGb', 1, 100000)}
+          </Field>
+        </div>
+        <small>Recordings you keep are never deleted and don't count toward the limit. Changes apply right away.</small>
         <Field label="Stop delay after the match ends (seconds)">{num('stopDelaySec', 0, 300)}</Field>
       </Section>
 

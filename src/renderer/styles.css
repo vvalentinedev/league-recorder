@@ -336,6 +336,40 @@ button:focus-visible {
   color: var(--muted);
 }
 
+.storage {
+  flex: 1;
+  min-width: 0;
+  margin-right: 8px;
+}
+.storage-text {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.storage-text span:first-child {
+  color: var(--text);
+}
+.meter {
+  height: 4px;
+  margin-top: 4px;
+  border-radius: 2px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.meter > div {
+  height: 100%;
+  background: var(--accent);
+}
+.meter.full > div,
+.meter.low > div {
+  background: var(--warn);
+}
+.meter.critical > div {
+  background: var(--danger);
+}
+
 .session-list {
   flex: 1;
   overflow-y: auto;

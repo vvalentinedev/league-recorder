@@ -12,7 +12,7 @@ import {
 } from '../obs/manager.js';
 import { Recorder } from '../recorder.js';
 import type { AppConfig } from '../config.js';
-import type { ServiceGuiEvent, ServiceState } from './protocol.js';
+import type { LibraryChange, ServiceGuiEvent, ServiceState } from './protocol.js';
 
 export type { ServiceGuiEvent, ServiceState };
 
@@ -44,6 +44,17 @@ export class BackendService extends EventEmitter {
   };
   private logBuf: ServiceGuiEvent[] = [];
   private markers: Marker[] = [];
+  private startGuard: (() => Promise<boolean>) | null = null;
+
+  /** Asked before each recording starts; false skips the match (see Recorder.canStart). */
+  setStartGuard(fn: () => Promise<boolean>): void {
+    this.startGuard = fn;
+  }
+
+  /** Stop the current recording but keep watching. */
+  async stopRecording(reason: string): Promise<void> {
+    await this.h?.recorder.stopNow(reason);
+  }
 
   onEvent(listener: (e: ServiceGuiEvent) => void): this {
     return super.on('event', listener);
@@ -141,7 +152,14 @@ export class BackendService extends EventEmitter {
     const recorder = new Recorder(poller, obs, {
       outDir: config.outDir,
       stopDelaySec: config.stopDelaySec,
-      onSessionChanged: (id) => this.emitEvent({ kind: 'library', message: `session ${id} updated`, at: now(), data: { id } }),
+      onSessionChanged: (id, change) =>
+        this.emitEvent({
+          kind: 'library',
+          message: `session ${id} ${change}`,
+          at: now(),
+          data: { ids: [id], change } satisfies LibraryChange,
+        }),
+      canStart: () => this.startGuard?.() ?? Promise.resolve(true),
     });
     this.h = { poller, obs, recorder, managed, config, obsTimer: null };
 

@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, Tray, Menu, ipcMain, shell, dialog, nativeImage } from 'electron';
+import { app, BrowserWindow, Tray, Menu, ipcMain, shell, dialog, nativeImage, Notification } from 'electron';
 import { z } from 'zod';
 import {
   deleteSession,
@@ -12,6 +12,10 @@ import {
   setKept,
   type LibraryOptions,
 } from '../core/media/library.js';
+import { GB, planCleanup, type StoragePolicy } from '../core/media/storage.js';
+import type { DiskSpaceReader } from '../core/media/housekeeping.js';
+import { Housekeeper, gb } from './housekeeper.js';
+import type { LibraryChange } from './protocol.js';
 import { BackendService, type ServiceGuiEvent } from './service.js';
 import { loadGuiSettings, saveGuiSettings, type GuiSettings } from './settings.js';
 import { mergeRendererSettings } from './ipc-validate.js';
@@ -74,9 +78,12 @@ function preloadPath(): string {
 
 // Writer (recorder) and reader (sessions list, open-folder) must agree.
 // Relative outDir values are anchored at the project root, not CWD/appPath.
-function resolveOutDir(): string {
-  const raw = settings?.outDir ?? './recordings';
+function resolveDir(raw: string): string {
   return isAbsolute(raw) ? raw : resolve(findAppRoot(), raw);
+}
+
+function resolveOutDir(): string {
+  return resolveDir(settings?.outDir ?? './recordings');
 }
 
 async function createWindow(): Promise<BrowserWindow> {
@@ -242,6 +249,7 @@ async function restartAsAdmin(): Promise<void> {
 
 async function quitApp(): Promise<void> {
   quitting = true;
+  housekeeper.stop();
   await service.stop().catch(() => undefined);
   app.quit();
 }
@@ -249,23 +257,89 @@ async function quitApp(): Promise<void> {
 function libraryOptions(): LibraryOptions {
   return {
     recordingsDir: resolveOutDir(),
-    retentionDays: settings?.retentionDays ?? 7,
+    maxAgeHours: settings?.maxAgeHours ?? 48,
     activeId: service.activeSessionId(),
   };
+}
+
+function policyOf(s: Pick<GuiSettings, 'maxAgeHours' | 'maxStorageGb'>): StoragePolicy {
+  return { maxAgeHours: s.maxAgeHours, maxStorageBytes: s.maxStorageGb * GB };
+}
+
+function notify(title: string, body: string): void {
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title, body });
+  n.on('click', () => void showWindow());
+  n.show();
+}
+
+const housekeeper = new Housekeeper({
+  options: libraryOptions,
+  policy: () => policyOf(settings ?? { maxAgeHours: 48, maxStorageGb: 50 }),
+  isRecording: () => service.activeSessionId() !== null,
+  stopRecording: (reason) => service.stopRecording(reason),
+  emit: (e) => service.emitEvent(e),
+  notify,
+  diskSpace: fakeDiskSpace(),
+});
+
+/**
+ * Dev aid: pretend the recordings drive has this much free space.
+ * LR_FAKE_FREE_GB=3, or a path to a file holding the number (re-read on every check).
+ */
+function fakeDiskSpace(): DiskSpaceReader | undefined {
+  const raw = process.env.LR_FAKE_FREE_GB;
+  if (!raw) return undefined;
+  const read = async () => Number(Number.isFinite(Number(raw)) ? raw : (await readFile(raw, 'utf8')).trim());
+  return async () => {
+    const gbFree = await read().catch(() => NaN);
+    return Number.isFinite(gbFree) ? { freeBytes: gbFree * GB, diskBytes: 500 * GB } : null;
+  };
+}
+
+/**
+ * Tightening the limits deletes recordings right away, so ask first. Returns
+ * false if the user cancels. Recordings the old limits already condemned (the
+ * next sweep would delete them anyway) don't count.
+ */
+async function confirmNewLimits(next: GuiSettings, parent: BrowserWindow | null): Promise<boolean> {
+  if (!settings) return true;
+  const sessions = await listSessions({ ...libraryOptions(), recordingsDir: resolveDir(next.outDir) });
+  const now = new Date();
+  const before = new Set(planCleanup(sessions, policyOf(settings), now).map((i) => i.id));
+  const extra = planCleanup(sessions, policyOf(next), now).filter((i) => !before.has(i.id));
+  if (extra.length === 0) return true;
+  const bytes = extra.reduce((sum, i) => sum + i.bytes, 0);
+  const options: Electron.MessageBoxOptions = {
+    type: 'warning',
+    buttons: ['Save and delete', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+    title: 'New storage limits',
+    message: `The new limits delete ${extra.length} recording${extra.length === 1 ? '' : 's'} (${gb(bytes)}) now.`,
+    detail: 'Recordings you have kept are not affected. This cannot be undone.',
+  };
+  const choice = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+  return choice.response === 0;
 }
 
 const keptArg = z.boolean();
 
 function setupIpc(): void {
   ipcMain.handle('settings:get', () => settings);
-  ipcMain.handle('settings:save', async (_e, next: unknown) => {
+  ipcMain.handle('settings:save', async (e, next: unknown) => {
     if (!settings) throw new Error('settings not loaded yet');
     // Only dashboard-editable fields are accepted; obsExe & co. stay as they are.
-    settings = mergeRendererSettings(settings, next);
-    if (!isAbsolute(settings.outDir)) settings.outDir = resolve(findAppRoot(), settings.outDir);
+    const merged = mergeRendererSettings(settings, next);
+    merged.outDir = resolveDir(merged.outDir);
+    if (!(await confirmNewLimits(merged, BrowserWindow.fromWebContents(e.sender)))) {
+      throw new Error('Not saved: no recordings were deleted.');
+    }
+    settings = merged;
     await saveGuiSettings(settingsPath(), settings);
     await applyLoginItem();
     updateTray();
+    void housekeeper.sweep('settings changed').catch(() => undefined);
     return settings;
   });
   ipcMain.handle('recorder:getState', () => service.getState());
@@ -281,9 +355,11 @@ function setupIpc(): void {
   });
   ipcMain.handle('library:list', () => listSessions(libraryOptions()));
   ipcMain.handle('library:get', (_e, id: unknown) => getSession(libraryOptions(), id));
-  ipcMain.handle('library:setKept', (_e, id: unknown, kept: unknown) =>
-    setKept(libraryOptions(), id, keptArg.parse(kept)),
-  );
+  ipcMain.handle('library:setKept', async (_e, id: unknown, kept: unknown) => {
+    const session = await setKept(libraryOptions(), id, keptArg.parse(kept));
+    void housekeeper.check().catch(() => undefined);
+    return session;
+  });
   ipcMain.handle('library:delete', async (e, id: unknown) => {
     const opts = libraryOptions();
     sessionDir(opts.recordingsDir, id); // validate before asking
@@ -300,6 +376,7 @@ function setupIpc(): void {
     const choice = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
     if (choice.response !== 0) return false;
     await deleteSession(opts, id);
+    void housekeeper.check().catch(() => undefined);
     return true;
   });
   ipcMain.handle('library:reveal', async (_e, id: unknown) => {
@@ -308,6 +385,7 @@ function setupIpc(): void {
     const err = await shell.openPath(dir);
     if (err) throw new Error(err);
   });
+  ipcMain.handle('library:storage', () => housekeeper.latest() ?? housekeeper.check());
   ipcMain.handle('folder:openRecordings', async () => {
     const dir = resolveOutDir();
     await mkdir(dir, { recursive: true });
@@ -336,7 +414,12 @@ async function boot(): Promise<void> {
   service.onEvent((e) => {
     win?.webContents.send('recorder:event', e);
     if (e.kind === 'state' || e.kind === 'phase' || e.kind === 'game-start' || e.kind === 'game-end') updateTray();
+    if (e.kind === 'library' && (e.data as LibraryChange | undefined)?.change === 'finalized') {
+      void housekeeper.sweep('match saved').catch(() => undefined);
+    }
   });
+  service.setStartGuard(() => housekeeper.canStart());
+  housekeeper.start();
 
   if (settings.autoStartWatching) await startWatching();
   else updateTray();

@@ -15,8 +15,9 @@ export interface ServiceState {
 }
 
 export interface ServiceGuiEvent {
-  // 'library': a session was created or finalized; the renderer refetches the list.
-  kind: 'log' | 'phase' | 'game-start' | 'marker' | 'game-end' | 'state' | 'error' | 'library';
+  // 'library': sessions were created, finalized or deleted (data: LibraryChange); the renderer refetches the list.
+  // 'storage': fresh StorageInfo in data (like 'state', not a log line).
+  kind: 'log' | 'phase' | 'game-start' | 'marker' | 'game-end' | 'state' | 'error' | 'library' | 'storage';
   message: string;
   at: string;
   data?: unknown;
@@ -32,10 +33,36 @@ export interface LibrarySession {
   hasVideo: boolean;
   videoBytes: number | null;
   kept: boolean;
-  /** When retention may remove it; null when kept or still recording. */
+  /** When the age limit removes it; null when kept or still recording. The size limit may remove it sooner. */
   expiresAt: string | null;
   /** partial: never finalized (the app stopped mid-match). */
   status: 'recording' | 'ready' | 'partial';
+}
+
+export interface LibraryChange {
+  ids: string[];
+  change: 'created' | 'finalized' | 'deleted';
+}
+
+/** ok: room for the next match. low: it may not fit. critical: recording stops. */
+export type DiskLevel = 'ok' | 'low' | 'critical';
+
+export interface StorageInfo {
+  recordingsDir: string;
+  /** Recordings that aren't kept: what the limits manage. */
+  usedBytes: number;
+  keptBytes: number;
+  maxStorageBytes: number;
+  maxAgeHours: number;
+  /** Free and total space on the recordings drive; null if it can't be read. */
+  freeBytes: number | null;
+  diskBytes: number | null;
+  /** Estimated size of one match, from past recordings. */
+  matchBytes: number;
+  level: DiskLevel;
+  /** The disk fills before the size limit starts deleting. */
+  limitExceedsDisk: boolean;
+  checkedAt: string;
 }
 
 export interface SessionMarker extends MarkerData {
@@ -79,8 +106,10 @@ export interface SettingsData {
   outDir: string;
   launchAtLogin: boolean;
   autoStartWatching: boolean;
-  /** Days before a session that isn't kept expires. */
-  retentionDays: number;
+  /** Recordings that aren't kept are deleted this many hours after they end. */
+  maxAgeHours: number;
+  /** Recordings that aren't kept may use at most this many GB; the oldest are deleted first. */
+  maxStorageGb: number;
 }
 
 /** The API the preload exposes as window.leagueRecorder. */
@@ -99,5 +128,6 @@ export interface RecorderApi {
   deleteSession(id: string): Promise<boolean>;
   revealSession(id: string): Promise<void>;
   openRecordings(): Promise<string>;
+  getStorage(): Promise<StorageInfo>;
   onEvent(cb: (e: ServiceGuiEvent) => void): () => void;
 }

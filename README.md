@@ -112,7 +112,8 @@ Behavior: single instance (second launch focuses dashboard), closing the window 
 
 The window is a React app (`src/renderer/`, built by Vite into `dist/renderer/`):
 
-- **Recordings**: every session, newest first, with duration, marker count and when it expires. The bookmark button (or **Keep** in the player) marks a session as kept, which is saved as `"kept": true` in its `meta.json`. Sessions that aren't kept show an expiry date (`retentionDays` after the match, 7 by default; set it in Settings). Automatic deletion of expired sessions is not implemented yet (roadmap step 4).
+- **Recordings**: every session, newest first, with duration, marker count and when it expires. The bookmark button (or **Keep** in the player) marks a session as kept, which is saved as `"kept": true` in its `meta.json`. Recordings that aren't kept are deleted automatically 48 hours after the match, or sooner once they use more than 50 GB (oldest first). Both limits are in Settings; kept recordings are never deleted and don't count toward the limit. The bar under the list shows usage and free disk space.
+- **Disk space**: before each match the app checks there's room for one (estimated from your past recordings). It warns when space runs low, skips matches when fewer than 2 GB are free, and stops a recording before the disk fills. For testing, `LR_FAKE_FREE_GB=3` (or a path to a file holding the number) fakes the free space.
 - **Player**: plays the session video through the `lr-media://` protocol (range requests, so seeking works). The timeline and the marker table jump to an event with 3 s of lead-in. **Show in folder** and **Delete** (with a native confirmation) are next to it.
 - **Settings** and **Log** replace the old dashboard cards.
 

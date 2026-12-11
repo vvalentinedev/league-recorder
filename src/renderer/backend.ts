@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { RecorderApi, ServiceGuiEvent, ServiceState } from '../gui/protocol.js';
+import type { RecorderApi, ServiceGuiEvent, ServiceState, StorageInfo } from '../gui/protocol.js';
 
 declare global {
   interface Window {
@@ -12,6 +12,8 @@ export const bridge: RecorderApi | undefined = window.leagueRecorder;
 
 export interface BackendView {
   state: ServiceState | null;
+  /** Recordings usage and free disk space; pushed after every check. */
+  storage: StorageInfo | null;
   logs: ServiceGuiEvent[];
   /** Bumps when sessions were created, finalized or a match ended: refetch the library. */
   libraryTick: number;
@@ -24,6 +26,7 @@ const MAX_LOGS = 500;
 
 export function useBackend(api: RecorderApi): BackendView {
   const [state, setState] = useState<ServiceState | null>(null);
+  const [storage, setStorage] = useState<StorageInfo | null>(null);
   const [logs, setLogs] = useState<ServiceGuiEvent[]>([]);
   const [libraryTick, setLibraryTick] = useState(0);
   const [markerTick, setMarkerTick] = useState(0);
@@ -36,15 +39,20 @@ export function useBackend(api: RecorderApi): BackendView {
         if (e.data) setState(e.data as ServiceState);
         return;
       }
+      if (e.kind === 'storage') {
+        if (e.data) setStorage(e.data as StorageInfo);
+        return;
+      }
       if (e.kind === 'library' || e.kind === 'game-end') setLibraryTick((t) => t + 1);
       if (e.kind === 'marker') setMarkerTick((t) => t + 1);
       setLogs((prev) => (prev.length >= MAX_LOGS ? [...prev.slice(-MAX_LOGS + 1), e] : [...prev, e]));
     });
-    Promise.all([api.getState(), api.getLogs()])
-      .then(([s, l]) => {
+    Promise.all([api.getState(), api.getLogs(), api.getStorage()])
+      .then(([s, l, st]) => {
         if (!alive) return;
         setState(s);
-        setLogs(l.filter((e) => e.kind !== 'state').slice(-MAX_LOGS));
+        setStorage((prev) => prev ?? st);
+        setLogs(l.filter((e) => e.kind !== 'state' && e.kind !== 'storage').slice(-MAX_LOGS));
       })
       .catch((err: Error) => alive && setBootError(err.message));
     return () => {
@@ -53,7 +61,7 @@ export function useBackend(api: RecorderApi): BackendView {
     };
   }, [api]);
 
-  return { state, logs, libraryTick, markerTick, bootError };
+  return { state, storage, logs, libraryTick, markerTick, bootError };
 }
 
 export function errorMessage(err: unknown): string {

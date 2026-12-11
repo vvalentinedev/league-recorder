@@ -8,7 +8,9 @@ export interface RecorderOptions {
   outDir: string;
   stopDelaySec: number;
   /** Called after a session folder is created or finalized. */
-  onSessionChanged?: (id: string) => void;
+  onSessionChanged?: (id: string, change: 'created' | 'finalized') => void;
+  /** Asked before each recording starts (e.g. disk space); false skips this match. */
+  canStart?: () => Promise<boolean>;
 }
 
 export class Recorder {
@@ -66,6 +68,11 @@ export class Recorder {
     this.starting = true;
     this.pendingStop = false;
     try {
+      if (this.opts.canStart && !(await this.opts.canStart())) {
+        console.warn(`[recorder] not recording this match (${reason}): start refused`);
+        this.pendingMarkers = [];
+        return;
+      }
       const recordDir = resolve(this.opts.outDir);
       await this.obs.setRecordDirectory(recordDir).catch((err: Error) => {
         console.warn(`[recorder] SetRecordDirectory failed (continuing): ${err.message}`);
@@ -77,7 +84,7 @@ export class Recorder {
       if (this.pendingMarkers.length) console.log(`[recorder] flushed ${this.pendingMarkers.length} buffered marker(s)`);
       this.pendingMarkers = [];
       console.log(`[recorder] ● recording started (${reason})`);
-      this.opts.onSessionChanged?.(this.session.id);
+      this.opts.onSessionChanged?.(this.session.id, 'created');
     } catch (err) {
       console.error(`[recorder] StartRecord failed: ${(err as Error).message}`);
     } finally {
@@ -116,10 +123,15 @@ export class Recorder {
         });
         const id = this.session.id;
         this.session = null;
-        this.opts.onSessionChanged?.(id);
+        this.opts.onSessionChanged?.(id, 'finalized');
       }
       console.log(`[recorder] ■ recording stopped (${reason})`);
     }
+  }
+
+  /** Stop the current recording now (e.g. the disk is nearly full); watching continues. */
+  async stopNow(reason: string): Promise<void> {
+    await this.stopRecording(reason);
   }
 
   async shutdown(): Promise<void> {
