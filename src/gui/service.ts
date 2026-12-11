@@ -6,10 +6,12 @@ import { createObsClient, type IObsClient } from '../obs/client.js';
 import {
   OBS_EXE_MISSING,
   OBS_WS_TIMEOUT,
+  startElevatedObs,
   startManagedObs,
   wsTimeoutHint,
   type ManagedObsHandle,
 } from '../obs/manager.js';
+import type { ElevatedTask } from '../obs/elevated.js';
 import { Recorder } from '../recorder.js';
 import type { AppConfig } from '../config.js';
 import type { LibraryChange, ServiceGuiEvent, ServiceState } from './protocol.js';
@@ -97,8 +99,12 @@ export class BackendService extends EventEmitter {
     this.emitEvent({ kind: 'state', message: 'state', at: now(), data: this.getState() });
   }
 
-  /** `obsDir`: where the managed OBS lives (the installed app's data folder). */
-  async start(config: AppConfig, obsDir?: string): Promise<void> {
+  /**
+   * `obsDir`: where the managed OBS lives (the installed app's data folder).
+   * `elevated`: the game-capture task; OBS then runs as admin from Program Files.
+   */
+  async start(config: AppConfig, launch: { obsDir?: string; elevated?: ElevatedTask | null } = {}): Promise<void> {
+    const { obsDir, elevated } = launch;
     if (this.h) return;
     this.markers = [];
     this.setState({
@@ -110,7 +116,7 @@ export class BackendService extends EventEmitter {
       sessionId: null,
       lolUrl: config.lolBaseUrl,
       lastError: null,
-      elevatedNote: process.platform === 'win32' ? await checkElevated() : null,
+      elevatedNote: process.platform === 'win32' && !elevated && !config.mockObs ? await checkElevated() : null,
     });
     this.emitEvent({ kind: 'log', message: `starting watcher (LoL ${config.lolBaseUrl})`, at: now() });
 
@@ -124,19 +130,21 @@ export class BackendService extends EventEmitter {
 
     if (!config.mockObs) {
       try {
-        managed = await startManagedObs({
-          exePath: config.obsExe,
-          port: config.obsPort,
-          collection: config.obsCollection,
-          profile: config.obsProfile,
-          scene: config.obsScene,
-          outDir: config.outDir,
-          visible: config.obsVisible,
-          monitor: config.obsMonitor,
-          obsDir,
-        });
+        managed = elevated
+          ? await startElevatedObs(elevated, { monitor: config.obsMonitor })
+          : await startManagedObs({
+              exePath: config.obsExe,
+              port: config.obsPort,
+              collection: config.obsCollection,
+              profile: config.obsProfile,
+              scene: config.obsScene,
+              outDir: config.outDir,
+              visible: config.obsVisible,
+              monitor: config.obsMonitor,
+              obsDir,
+            });
         obs.configure(managed.url, managed.password);
-        this.emitEvent({ kind: 'log', message: `[obs:managed] pid=${managed.child.pid}`, at: now() });
+        this.emitEvent({ kind: 'log', message: managed.elevated ? '[obs] OBS is running as admin (game capture on)' : `[obs:managed] pid=${managed.pid}`, at: now() });
       } catch (err) {
         const code = (err as Error & { code?: string }).code;
         let hint = (err as Error).message;
@@ -260,6 +268,6 @@ async function checkElevated(): Promise<string | null> {
     await promisify(execFile)('net', ['session']);
     return null;
   } catch {
-    return 'Not running as admin — LoL game capture may fall back to window/display. Use tray → Restart as admin if the preview is black.';
+    return 'Game capture is off: OBS records the League window or the screen instead, which can come out black. Turn on game capture in Settings.';
   }
 }

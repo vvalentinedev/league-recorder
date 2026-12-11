@@ -19,7 +19,7 @@ function isNotReadyError(err: unknown): boolean {
   return code === 207 || /not ready to perform/i.test(msg);
 }
 
-async function withNotReadyRetry<T>(label: string, fn: () => Promise<T>): Promise<T> {
+export async function withNotReadyRetry<T>(label: string, fn: () => Promise<T>): Promise<T> {
   const start = Date.now();
   let attempt = 0;
   for (;;) {

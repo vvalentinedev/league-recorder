@@ -120,6 +120,17 @@ export interface SettingsData {
   maxStorageGb: number;
 }
 
+/** Game capture: OBS runs as admin through a scheduled task (see obs/elevated.ts). */
+export interface GameCaptureStatus {
+  /** Windows only. */
+  supported: boolean;
+  enabled: boolean;
+  /** Set up with an older OBS than this app installs: turn it on again to update. */
+  outdated: boolean;
+  /** The admin copy of OBS. */
+  obsDir: string;
+}
+
 /** The API the preload exposes as window.leagueRecorder. */
 export interface RecorderApi {
   getSettings(): Promise<SettingsData>;
@@ -137,5 +148,8 @@ export interface RecorderApi {
   revealSession(id: string): Promise<void>;
   openRecordings(): Promise<string>;
   getStorage(): Promise<StorageInfo>;
+  getGameCapture(): Promise<GameCaptureStatus>;
+  /** Shows a Windows admin prompt; stops and restarts watching around the change. */
+  setGameCapture(enabled: boolean): Promise<GameCaptureStatus>;
   onEvent(cb: (e: ServiceGuiEvent) => void): () => void;
 }

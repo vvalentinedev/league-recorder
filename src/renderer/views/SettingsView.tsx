@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import type { RecorderApi, SettingsData } from '../../gui/protocol.js';
+import type { GameCaptureStatus, RecorderApi, SettingsData } from '../../gui/protocol.js';
 import { errorMessage } from '../backend';
 
 type NumKey = { [K in keyof SettingsData]-?: SettingsData[K] extends number ? K : never }[keyof SettingsData];
@@ -66,6 +66,8 @@ export function SettingsView({ api }: { api: RecorderApi }) {
 
   return (
     <div className="page settings">
+      <GameCapture api={api} />
+
       <Section title="Recordings">
         <Field label="Recordings folder">{text('outDir')}</Field>
         <div className="field-row">
@@ -109,6 +111,71 @@ export function SettingsView({ api }: { api: RecorderApi }) {
         {status && <span className={status.error ? 'tone-danger' : 'muted'}>{status.text}</span>}
       </div>
     </div>
+  );
+}
+
+function GameCapture({ api }: { api: RecorderApi }) {
+  const [status, setStatus] = useState<GameCaptureStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
+
+  useEffect(() => {
+    api
+      .getGameCapture()
+      .then(setStatus)
+      .catch((err: unknown) => setNote({ text: errorMessage(err), error: true }));
+  }, [api]);
+
+  if (!status?.supported) return null;
+
+  const change = async (enabled: boolean) => {
+    setBusy(true);
+    setNote(null);
+    try {
+      setStatus(await api.setGameCapture(enabled));
+      setNote({ text: enabled ? 'Game capture is on.' : 'Game capture is off.', error: false });
+    } catch (err) {
+      setNote({ text: errorMessage(err), error: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Section title="Game capture">
+      {status.enabled ? (
+        <p className="muted">
+          On: OBS runs as admin from <code>{status.obsDir}</code> and captures the game directly.
+          {status.outdated && ' This copy of OBS is out of date: update it to match the app.'}
+        </p>
+      ) : (
+        <p className="muted">
+          Off: OBS records the League window or the whole screen, which can come out black. Capturing the game
+          directly needs OBS to run as admin. Turning this on asks Windows for permission once and copies OBS to{' '}
+          <code>{status.obsDir}</code>; after that it starts without asking.
+        </p>
+      )}
+      <div className="save-bar">
+        {status.enabled ? (
+          <>
+            {status.outdated && (
+              <button className="btn primary" disabled={busy} onClick={() => void change(true)}>
+                Update OBS
+              </button>
+            )}
+            <button className="btn" disabled={busy} onClick={() => void change(false)}>
+              Turn off
+            </button>
+          </>
+        ) : (
+          <button className="btn primary" disabled={busy} onClick={() => void change(true)}>
+            Turn on game capture
+          </button>
+        )}
+        {busy && <span className="muted">Waiting for Windows… accept the admin prompt.</span>}
+        {!busy && note && <span className={note.error ? 'tone-danger' : 'muted'}>{note.text}</span>}
+      </div>
+    </Section>
   );
 }
 

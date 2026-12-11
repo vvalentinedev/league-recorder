@@ -6,7 +6,9 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { OBSWebSocket } from 'obs-websocket-js';
 import { pickMonitor, type MonitorItem } from './monitor.js';
+import { withNotReadyRetry } from './client.js';
 import { obsExeIn, packageRoot } from '../app-paths.js';
+import { endTask, runTask, type ElevatedTask } from './elevated.js';
 
 export const OBS_WS_TIMEOUT = 'OBS_WS_TIMEOUT';
 export const OBS_EXE_MISSING = 'OBS_EXE_MISSING';
@@ -26,7 +28,10 @@ export interface ManagedObsOptions {
 }
 
 export interface ManagedObsHandle {
-  child: ChildProcess;
+  /** Unknown for the admin OBS (started by the scheduled task). */
+  pid: number | undefined;
+  /** True when OBS runs as admin through the game-capture task. */
+  elevated: boolean;
   url: string;
   password: string;
   logPath: string;
@@ -205,7 +210,7 @@ export function warnIfNotElevated(): void {
         execFileSync('net', ['session'], { stdio: 'ignore' });
       } catch {
         console.warn(
-          '[obs:managed] not running as admin — LoL game capture (Vanguard hook) may fail; window/display fallback will be used. Relaunch via scripts/run-admin.ps1',
+          '[obs:managed] OBS is not running as admin, so game capture may fail and window/display capture is used instead. Turn on game capture in Settings (or run the CLI via scripts/run-admin.ps1)',
         );
       }
     });
@@ -250,7 +255,7 @@ function isPortFree(port: number): Promise<boolean> {
   });
 }
 
-async function pickPort(requested: number): Promise<{ port: number; bumped: boolean }> {
+export async function pickPort(requested: number): Promise<{ port: number; bumped: boolean }> {
   const start = requested === 0 ? 4455 : requested;
   for (let p = start; p < start + 50; p++) {
     if (await isPortFree(p)) return { port: p, bumped: p !== requested };
@@ -397,10 +402,13 @@ async function selectMonitor(url: string, password: string, requested: number): 
   const ws = new OBSWebSocket();
   try {
     await ws.connect(url, password, { rpcVersion: 1 });
-    const { propertyItems } = (await ws.call('GetInputPropertiesListPropertyItems', {
-      inputName: DISPLAY_FALLBACK_INPUT,
-      propertyName: 'monitor_id',
-    })) as unknown as { propertyItems: MonitorItem[] };
+    // The WebSocket opens before OBS has loaded its scenes: wait for it.
+    const { propertyItems } = (await withNotReadyRetry('monitor list', () =>
+      ws.call('GetInputPropertiesListPropertyItems', {
+        inputName: DISPLAY_FALLBACK_INPUT,
+        propertyName: 'monitor_id',
+      }),
+    )) as unknown as { propertyItems: MonitorItem[] };
     const items = propertyItems ?? [];
     console.log(
       `[obs:managed] monitors: ${items.map((m, i) => `#${i} ${m.itemName}`).join(', ') || '(none reported)'}`,
@@ -529,5 +537,64 @@ export async function startManagedObs(opts: ManagedObsOptions): Promise<ManagedO
     await rm(pidFile, { force: true });
     console.log('[obs:managed] stopped');
   };
-  return { child, url, password, logPath, stop };
+  return { pid: child.pid, elevated: false, url, password, logPath, stop };
+}
+
+/**
+ * Seeds an OBS folder with our scenes, profile and WebSocket settings without
+ * starting it: game-capture setup copies the result into Program Files.
+ */
+export async function prepareObsHome(
+  home: string,
+  opts: Pick<ManagedObsOptions, 'collection' | 'profile' | 'outDir'> & { port: number; password: string },
+): Promise<void> {
+  await ensureSeeded(repoRoot(), home, opts.collection, opts.profile, opts.outDir);
+  await ensureWsConfig(home, opts.port, opts.password);
+}
+
+/** Starts the admin OBS through the game-capture task (no prompt). */
+export async function startElevatedObs(task: ElevatedTask, opts: { monitor?: number }): Promise<ManagedObsHandle> {
+  // OBS lives in <home>/bin/64bit/obs64.exe.
+  const home = dirname(dirname(dirname(task.exe)));
+  // Whatever an earlier run left behind (e.g. the app crashed) holds the port.
+  await endTask();
+  for (let i = 0; i < 12 && !(await isPortFree(task.port)); i++) await new Promise((r) => setTimeout(r, 250));
+  if (!(await isPortFree(task.port))) {
+    throw withCode(
+      new Error(
+        `Port ${task.port}, which game capture was set up with, is in use by another program. ` +
+          'Close it, or turn game capture off and on again in Settings to pick a new port.',
+      ),
+      OBS_WS_TIMEOUT,
+    );
+  }
+  console.log(`[obs:elevated] starting OBS as admin (task) from ${home}`);
+  await runTask();
+  const url = `ws://127.0.0.1:${task.port}`;
+  const timeoutMs = 90_000;
+  const start = Date.now();
+  while (!(await probeTcp(task.port))) {
+    if (Date.now() - start > timeoutMs) {
+      const session = await sessionLogTail(home);
+      await endTask();
+      throw withCode(
+        new Error(`admin OBS WebSocket not ready on ${url} after ${timeoutMs / 1000}s${session ? `\n--- ${session}` : ''}`),
+        OBS_WS_TIMEOUT,
+      );
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  console.log(`[obs:elevated] ws=${url}`);
+  await selectMonitor(url, task.password, opts.monitor ?? -1).catch((err: Error) => {
+    console.warn(`[obs:elevated] monitor select skipped: ${err.message}`);
+  });
+  let stopped = false;
+  const stop = async (): Promise<void> => {
+    if (stopped) return;
+    stopped = true;
+    await endTask();
+    console.log('[obs:elevated] stopped');
+  };
+  const logPath = join(home, 'config/obs-studio/logs');
+  return { pid: undefined, elevated: true, url, password: task.password, logPath, stop };
 }

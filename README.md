@@ -17,9 +17,9 @@ The first time it starts watching, the app downloads OBS Studio 31.1.2 (about 18
 
 - **Recordings** go to `Videos\League Recorder` (change it in Settings). Recordings you don't keep are deleted 48 hours after the match, or sooner once they pass 50 GB, oldest first. Click the bookmark to keep one.
 - **Tray:** closing the window keeps the app running in the tray. Use the tray icon to reopen or quit it. **Launch at login** is in Settings.
-- **Game capture:** without admin rights OBS may fall back to window or display capture. Use the tray's **Restart as admin** if recordings come out black.
+- **Game capture:** Capturing League directly needs OBS to run as admin; without it OBS records the window or the screen, which can come out black. Turn on **Settings → Game capture**: Windows asks for admin rights once, OBS is copied to `C:\Program Files\League Recorder` (only admins can change it) and a scheduled task, *League Recorder OBS*, runs it as admin from then on. The app itself never runs as admin.
 - **Problems?** Run `league-recorder --doctor`, which checks the install and lists where files are kept. Logs are in `%LOCALAPPDATA%\league-recorder\logs`.
-- **Update:** run `npm install -g` with the newer release's link. **Uninstall:** `npm uninstall -g league-recorder`, then delete `%LOCALAPPDATA%\league-recorder` and `%APPDATA%\league-recorder` (your recordings stay where they are).
+- **Update:** run `npm install -g` with the newer release's link. **Uninstall:** turn game capture off in Settings first (that removes the task and the Program Files copy; it needs admin, so `npm uninstall` can't do it). Then `npm uninstall -g league-recorder`, and delete `%LOCALAPPDATA%\league-recorder` and `%APPDATA%\league-recorder` (your recordings stay where they are).
 
 `league-recorder --help` lists the other options (`--background` starts in the tray only).
 
@@ -133,7 +133,7 @@ npm run gui:dev   # build + open dashboard (dev)
 npm run gui:bg    # build + run tray-only (background mode)
 ```
 
-Behavior: single instance (second launch focuses dashboard), closing the window hides to tray, `Launch at login` setting registers `electron.exe <app folder> --background` under `HKCU\...\Run`, unelevated by default with `Restart as admin` tray item for game capture. Settings persist to `%APPDATA%\league-recorder\settings.json`; the main-process log goes to `%LOCALAPPDATA%\league-recorder\logs\main.log`.
+Behavior: single instance (second launch focuses dashboard), closing the window hides to tray, `Launch at login` setting registers `electron.exe <app folder> --background` under `HKCU\...\Run`, never elevated itself: game capture runs only OBS as admin through the scheduled task (`src/obs/elevated.ts`). Settings persist to `%APPDATA%\league-recorder\settings.json`; the main-process log goes to `%LOCALAPPDATA%\league-recorder\logs\main.log`.
 
 **Publishing a release** (what testers install): `npm pack` builds the app and writes `league-recorder-<version>.tgz` (about 150 kB: only the built app, assets and the doctor). Attach it to a GitHub release, e.g. `gh release create v0.1.0 league-recorder-0.1.0.tgz`, and share the asset's download link. Bump `version` in `package.json` for each release.
 

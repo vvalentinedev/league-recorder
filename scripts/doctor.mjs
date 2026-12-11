@@ -52,6 +52,14 @@ const obsExe = paths.obsExeIn(paths.obsDir());
 if (existsSync(obsExe)) report(true, 'OBS', obsExe);
 else info('OBS', `not installed yet; the app installs it into ${paths.obsDir()} the first time it starts watching`);
 
+if (isWin) {
+  const elevated = await import(pathToFileURL(join(root, 'dist/src/obs/elevated.js')).href);
+  const task = await elevated.readElevatedTask();
+  if (!task) info('Game capture', 'off (turn it on in Settings so OBS can capture the game)');
+  else if (!existsSync(task.exe)) report(false, 'Game capture', `task set up but ${task.exe} is missing`, 'turn game capture off and on again in Settings');
+  else info('Game capture', `on: OBS ${elevated.elevatedObsVersion() ?? '?'} runs as admin from ${elevated.elevatedObsDir()}`);
+}
+
 const settingsFile = join(paths.userDataDir(), 'settings.json');
 let settings = {};
 try {

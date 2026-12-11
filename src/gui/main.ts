@@ -15,12 +15,20 @@ import {
 import { GB, planCleanup, type StoragePolicy } from '../core/media/storage.js';
 import type { DiskSpaceReader } from '../core/media/housekeeping.js';
 import { Housekeeper, gb } from './housekeeper.js';
-import type { LibraryChange, SetupProgress } from './protocol.js';
+import type { GameCaptureStatus, LibraryChange, SetupProgress } from './protocol.js';
 import { BackendService, type ServiceGuiEvent } from './service.js';
 import { defaultGuiSettings, loadGuiSettings, saveGuiSettings, type GuiSettings } from './settings.js';
 import { logsDir, obsDir } from '../app-paths.js';
 import { OBS_VERSION, installObs, isObsInstalled } from '../obs/install.js';
-import { vendorObsDir } from '../obs/manager.js';
+import { defaultPassword, pickPort, prepareObsHome, vendorObsDir } from '../obs/manager.js';
+import {
+  disableScript,
+  elevatedObsDir,
+  elevatedObsVersion,
+  enableScript,
+  readUsableTask,
+  runElevated,
+} from '../obs/elevated.js';
 import { startFileLog } from './file-log.js';
 import { mergeRendererSettings } from './ipc-validate.js';
 import { handleMediaProtocol, registerMediaScheme } from './media-protocol.js';
@@ -173,11 +181,6 @@ function buildMenu(): Menu {
       checked: settings?.launchAtLogin ?? false,
       click: (item) => void setLaunchAtLogin(item.checked),
     },
-    {
-      label: 'Restart as admin (game capture)',
-      visible: process.platform === 'win32',
-      click: () => void restartAsAdmin(),
-    },
     { type: 'separator' },
     {
       label: 'Quit',
@@ -221,9 +224,11 @@ async function startWatching(manual = false): Promise<void> {
     return;
   }
   try {
-    await ensureObs();
+    // Game capture on: OBS runs as admin from Program Files, no local copy needed.
+    const elevated = settings.mockObs || settings.obsExe ? null : await readUsableTask();
+    if (!elevated) await ensureObs();
     // An obsExe override (debug) keeps that OBS's own folder.
-    await service.start(settings, settings.obsExe ? undefined : obsDir());
+    await service.start(settings, { obsDir: settings.obsExe ? undefined : obsDir(), elevated });
   } catch (err) {
     console.error(`[gui] start failed: ${(err as Error).message}`);
     // Boot-time auto-start failures surface in status/log only — no modal on every launch.
@@ -250,9 +255,10 @@ function sendSetup(data: SetupProgress): void {
 
 let obsInstall: Promise<void> | null = null;
 
-/** First run: install the managed OBS into the app's data folder. */
-function ensureObs(): Promise<void> {
-  if (!settings || settings.mockObs || settings.obsExe || isObsInstalled(obsDir())) return Promise.resolve();
+/** First run: install the managed OBS into the app's data folder. `force`: even in mock/override mode. */
+function ensureObs(force = false): Promise<void> {
+  if (!settings || isObsInstalled(obsDir())) return Promise.resolve();
+  if (!force && (settings.mockObs || settings.obsExe)) return Promise.resolve();
   obsInstall ??= (async () => {
     const vendor = vendorObsDir();
     const localCopy = isObsInstalled(vendor) ? vendor : undefined;
@@ -280,20 +286,82 @@ async function stopWatching(): Promise<void> {
   updateTray();
 }
 
-async function restartAsAdmin(): Promise<void> {
-  if (process.platform !== 'win32') return;
-  const { spawn } = await import('node:child_process');
-  const exe = process.execPath;
-  const args = process.argv.slice(1);
+/** The admin OBS's WebSocket port is fixed at setup; start the search away from OBS's default 4455. */
+const ELEVATED_PORT_FROM = 4466;
+
+async function gameCaptureStatus(): Promise<GameCaptureStatus> {
+  const supported = process.platform === 'win32';
+  const task = supported ? await readUsableTask() : null;
+  return {
+    supported,
+    enabled: task !== null,
+    outdated: task !== null && elevatedObsVersion() !== OBS_VERSION,
+    obsDir: elevatedObsDir(),
+  };
+}
+
+let captureChange: Promise<GameCaptureStatus> | null = null;
+
+function setGameCapture(enabled: boolean): Promise<GameCaptureStatus> {
+  captureChange ??= changeGameCapture(enabled).finally(() => {
+    captureChange = null;
+  });
+  return captureChange;
+}
+
+/**
+ * Turning game capture on copies OBS (with our scenes and settings) into
+ * Program Files and registers the task that runs it as admin; off removes
+ * both. Either way: one Windows admin prompt.
+ */
+async function changeGameCapture(enabled: boolean): Promise<GameCaptureStatus> {
+  if (process.platform !== 'win32' || !settings) throw new Error('Game capture setup is only available on Windows.');
+  if (service.activeSessionId() !== null) throw new Error('A match is being recorded: change this after it ends.');
+  const s = settings;
+  const log = (message: string) => service.emitEvent({ kind: 'log', message: `[game capture] ${message}`, at: new Date().toISOString() });
+  const resultFile = join(logsDir(), 'game-capture-setup.txt');
+  const wasRunning = service.isRunning();
+  await service.stop();
   try {
-    spawn('powershell', ['-Command', `Start-Process "${exe}" '${args.join(' ')}' -Verb RunAs`], {
-      detached: true,
-      stdio: 'ignore',
-    });
-    await quitApp();
+    if (enabled) {
+      await ensureObs(true);
+      const { port } = await pickPort(ELEVATED_PORT_FROM);
+      const password = defaultPassword();
+      await prepareObsHome(obsDir(), {
+        collection: s.obsCollection,
+        profile: s.obsProfile,
+        outDir: resolveOutDir(),
+        port,
+        password,
+      });
+      log(`asking Windows for admin rights to copy OBS into ${elevatedObsDir()}`);
+      const { USERDOMAIN, USERNAME } = process.env;
+      const user = USERDOMAIN ? `${USERDOMAIN}\\${USERNAME}` : String(USERNAME);
+      const script = enableScript({
+        source: obsDir(),
+        user,
+        version: OBS_VERSION,
+        resultFile,
+        port,
+        password,
+        collection: s.obsCollection,
+        profile: s.obsProfile,
+        scene: s.obsScene,
+      });
+      await runElevated(script, resultFile);
+      log('on: OBS now runs as admin');
+    } else {
+      log('asking Windows for admin rights to remove the admin OBS');
+      await runElevated(disableScript(resultFile), resultFile);
+      log('off');
+    }
   } catch (err) {
-    await dialog.showMessageBox({ type: 'error', title: 'Restart failed', message: (err as Error).message });
+    log(`failed: ${(err as Error).message}`);
+    throw err;
+  } finally {
+    if (wasRunning) void startWatching();
   }
+  return gameCaptureStatus();
 }
 
 async function quitApp(): Promise<void> {
@@ -434,6 +502,8 @@ function setupIpc(): void {
     const err = await shell.openPath(dir);
     if (err) throw new Error(err);
   });
+  ipcMain.handle('capture:status', () => gameCaptureStatus());
+  ipcMain.handle('capture:set', (_e, enabled: unknown) => setGameCapture(keptArg.parse(enabled)));
   ipcMain.handle('library:storage', () => housekeeper.latest() ?? housekeeper.check());
   ipcMain.handle('folder:openRecordings', async () => {
     const dir = resolveOutDir();

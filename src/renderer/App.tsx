@@ -119,6 +119,9 @@ function Shell({ api }: { api: RecorderApi }) {
       {state?.elevatedNote && !hideElevated && (
         <div className="banner warn">
           <span>{state.elevatedNote}</span>
+          <button className="link" onClick={() => setView('settings')}>
+            Settings
+          </button>
           <button className="link" onClick={() => setHideElevated(true)}>
             Dismiss
           </button>

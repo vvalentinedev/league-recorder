@@ -177,7 +177,7 @@ Collects and manages the output media: organizing, indexing, serving it for view
 
 ### App Shell (Electron main)
 - Single-instance lock, tray icon and menu, launch at login, start hidden (`--background`).
-- Relaunch as admin (for game capture).
+- Game capture: only OBS runs as admin, through a scheduled task set up once with one UAC prompt (done: `src/obs/elevated.ts`). The app never runs elevated.
 - Registers the IPC handlers and the `lr-media://` protocol.
 - Creates the window on demand.
 - **Global bookmark hotkey** (`globalShortcut`, configurable) → `Bookmark` event.
@@ -290,7 +290,7 @@ vendor/obs-portable/    # fetched portable OBS (bundled in production)
 
 ## Cross-cutting concerns
 - **Error handling:** every failure becomes a typed error with a code (e.g. `OBS_EXE_MISSING`, `OBS_WS_TIMEOUT`, already in `manager.ts`) and a user-facing hint. Errors move the machine to ERROR and the GUI shows them. Nothing fails silently.
-- **Admin rights & Vanguard:** game capture needs elevation. Without it, the app falls back to window capture, then display capture, and the GUI offers "Restart as admin".
+- **Admin rights & Vanguard:** game capture needs elevation. Without it, the app falls back to window capture, then display capture, and the GUI offers to turn on game capture (Settings): OBS is copied to Program Files and a scheduled task runs it as admin; the app starts and ends the task without prompts.
 - **Mock mode is first-class:** the mock LoL server plus mock OBS lets the whole pipeline run without League or OBS, on any OS.
 - **Testing:**
   - Unit: the state machine transition table, retention with a fake clock, settings migrations, marker parsing.
@@ -313,7 +313,7 @@ How the code on the `gui` branch (as of 2026-12-07) lines up with this blueprint
 | Media Management | 🔴 | `src/store.ts` writes the files; `listSessions` lives in `src/gui/main.ts`. No index, retention or recovery. |
 | Settings | 🟡 | Two sources of truth: `src/config.ts` (CLI) and `src/gui/settings.ts` (hand-written `sanitize`). |
 | Event Bus / Logging | 🟡 | `BackendService` log buffer plus `console.log` everywhere. |
-| App Shell | 🟢 | Tray, single-instance lock, login item, admin relaunch, `--background` (`src/gui/main.ts`). Needs hardening. |
+| App Shell | 🟢 | Tray, single-instance lock, login item, game-capture task (admin OBS only), `--background` (`src/gui/main.ts`). Needs hardening. |
 | IPC / preload | 🟢 | Zero-runtime-import `protocol.ts` and the preload's `withTimeout` are the right pattern. Needs validation. |
 | Frontend | 🟢 | React + Vite renderer (`src/renderer/`): Recordings (list + Player with marker timeline), Settings, Log. Dashboard view not built yet. |
 | Tooling | 🟢 | Since step 0: Electron 45, vitest, eslint, `npm run check`. |
