@@ -1,11 +1,12 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { cp, mkdir, readdir, readFile, writeFile, stat, open } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, rm, writeFile, stat, open } from 'node:fs/promises';
 import { createConnection, createServer } from 'node:net';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { OBSWebSocket } from 'obs-websocket-js';
 import { pickMonitor, type MonitorItem } from './monitor.js';
+import { obsExeIn, packageRoot } from '../app-paths.js';
 
 export const OBS_WS_TIMEOUT = 'OBS_WS_TIMEOUT';
 export const OBS_EXE_MISSING = 'OBS_EXE_MISSING';
@@ -20,6 +21,8 @@ export interface ManagedObsOptions {
   outDir: string;
   visible?: boolean;
   monitor?: number;
+  /** The portable OBS folder (bin/, data/, config/). Default: the repo's vendor/obs-portable. */
+  obsDir?: string;
 }
 
 export interface ManagedObsHandle {
@@ -30,15 +33,19 @@ export interface ManagedObsHandle {
   stop: () => Promise<void>;
 }
 
-function repoRoot(): string {
-  return resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+// Assets (assets/obs) and the dev OBS (vendor/) sit at the package root.
+const repoRoot = packageRoot;
+
+/** The dev checkout's OBS (fetched by `npm run fetch:obs`). */
+export function vendorObsDir(): string {
+  return join(repoRoot(), 'vendor', 'obs-portable');
 }
 
 export function defaultPassword(): string {
   return randomBytes(16).toString('hex');
 }
 
-export async function resolveObsExe(explicit?: string): Promise<string | null> {
+export async function resolveObsExe(explicit?: string, obsDir?: string): Promise<string | null> {
   if (explicit) {
     try {
       await stat(explicit);
@@ -54,6 +61,10 @@ export async function resolveObsExe(explicit?: string): Promise<string | null> {
     } catch {
       return process.env.OBS_EXE;
     }
+  }
+  if (obsDir) {
+    const exe = obsExeIn(obsDir);
+    return (await stat(exe).catch(() => null)) ? exe : null;
   }
   const root = repoRoot();
   const candidates = [
@@ -86,7 +97,7 @@ export function wsTimeoutHint(port: number): string {
     `OBS started but its WebSocket server never opened on 127.0.0.1:${port}.\n` +
     `  - Another OBS (desktop or orphaned managed pid) may already hold the port: check "netstat -ano | findstr ${port}" and close it, or pass --obs-port=<free>\n` +
     `  - First portable boot can be slow (plugin scan) or blocked by a Safe Mode / first-run dialog; launch the portable exe once visibly to clear it\n` +
-    `  - Real OBS session logs: vendor/obs-portable/config/obs-studio/logs/ (see tail in the error above)`
+    `  - Real OBS session logs: <OBS folder>/config/obs-studio/logs/ (see tail in the error above)`
   );
 }
 
@@ -95,10 +106,16 @@ export function withCode(err: Error, code: string): Error {
   return err;
 }
 
-async function ensureSeeded(root: string, collection: string, profile: string, outDir: string): Promise<void> {
+async function ensureSeeded(
+  root: string,
+  home: string,
+  collection: string,
+  profile: string,
+  outDir: string,
+): Promise<void> {
   const srcScenes = join(root, 'assets/obs/scenes');
   const srcProfiles = join(root, 'assets/obs/profiles');
-  const dstBase = join(root, 'vendor/obs-portable/config/obs-studio/basic');
+  const dstBase = join(home, 'config/obs-studio/basic');
   try {
     await mkdir(join(dstBase, 'scenes'), { recursive: true });
     await mkdir(join(dstBase, 'profiles', profile), { recursive: true });
@@ -129,15 +146,15 @@ async function ensureSeeded(root: string, collection: string, profile: string, o
         if (raw) await open(dstScene, 'w').then((h) => h.writeFile(raw).finally(() => h.close())).catch(() => undefined);
       }
     }
-    await ensureRecordingPath(root, profile, outDir);
+    await ensureRecordingPath(root, home, profile, outDir);
   } catch (err) {
     console.log(`[obs:managed] seed skipped: ${(err as Error).message}`);
   }
 }
 
-async function hasNvencSupport(root: string): Promise<boolean> {
+async function hasNvencSupport(home: string): Promise<boolean> {
   if (process.platform !== 'win32') return false;
-  const tester = join(root, 'vendor/obs-portable/bin/64bit/obs-nvenc-test.exe');
+  const tester = join(home, 'bin/64bit/obs-nvenc-test.exe');
   try {
     await stat(tester);
   } catch {
@@ -154,17 +171,17 @@ async function hasNvencSupport(root: string): Promise<boolean> {
   }
 }
 
-async function ensureRecordingPath(root: string, profile: string, outDir: string): Promise<void> {
+async function ensureRecordingPath(root: string, home: string, profile: string, outDir: string): Promise<void> {
   const abs = resolve(root, outDir);
   await mkdir(abs, { recursive: true }).catch(() => undefined);
   if (process.platform !== 'win32') return;
-  const ini = join(root, 'vendor/obs-portable/config/obs-studio/basic/profiles', profile, 'basic.ini');
+  const ini = join(home, 'config/obs-studio/basic/profiles', profile, 'basic.ini');
   try {
     const raw = await readFile(ini, 'utf8');
     const winPath = abs.replaceAll('/', '\\');
     let patched = raw.replace(/^RecFilePath=.*$/gm, `RecFilePath=${winPath}`);
     if (/^RecEncoder=nvenc$/m.test(patched)) {
-      if (await hasNvencSupport(root)) {
+      if (await hasNvencSupport(home)) {
         console.log('[obs:managed] encoder=nvenc (NVENC present)');
       } else {
         patched = patched.replace(/^RecEncoder=nvenc$/gm, 'RecEncoder=x264');
@@ -197,8 +214,8 @@ export function warnIfNotElevated(): void {
   }
 }
 
-async function ensureWsConfig(root: string, port: number, password: string): Promise<void> {
-  const dir = join(root, 'vendor/obs-portable/config/obs-studio/plugin_config/obs-websocket');
+async function ensureWsConfig(home: string, port: number, password: string): Promise<void> {
+  const dir = join(home, 'config/obs-studio/plugin_config/obs-websocket');
   const file = join(dir, 'config.json');
   try {
     await mkdir(dir, { recursive: true });
@@ -264,8 +281,8 @@ async function logTail(path: string, lines = 20): Promise<string> {
   return raw.split('\n').slice(-lines).join('\n');
 }
 
-async function sessionLogTail(root: string, lines = 40): Promise<string> {
-  const dir = join(root, 'vendor/obs-portable/config/obs-studio/logs');
+async function sessionLogTail(home: string, lines = 40): Promise<string> {
+  const dir = join(home, 'config/obs-studio/logs');
   const entries = await readdir(dir).catch(() => [] as string[]);
   const logs = entries.filter((f) => f.endsWith('.txt'));
   if (!logs.length) return '';
@@ -308,7 +325,7 @@ async function killChild(child: ChildProcess): Promise<void> {
 }
 
 async function waitForWsPort(
-  root: string,
+  home: string,
   port: number,
   child: ChildProcess,
   logPath: string,
@@ -322,7 +339,7 @@ async function waitForWsPort(
   while (Date.now() - start < timeoutMs) {
     if (child.exitCode !== null || child.signalCode || exitedState.value) {
       const tail = await logTail(logPath);
-      const session = await sessionLogTail(root);
+      const session = await sessionLogTail(home);
       const code = child.exitCode ?? exitedState.value?.code;
       const signal = child.signalCode ?? exitedState.value?.signal;
       throw withCode(
@@ -339,7 +356,7 @@ async function waitForWsPort(
     await new Promise((r) => setTimeout(r, 250));
   }
   const tail = await logTail(logPath);
-  const session = await sessionLogTail(root);
+  const session = await sessionLogTail(home);
   await killChild(child);
   throw withCode(
     new Error(
@@ -347,6 +364,29 @@ async function waitForWsPort(
     ),
     OBS_WS_TIMEOUT,
   );
+}
+
+const PID_FILE = 'managed.pid';
+
+/**
+ * If the app crashed, the OBS it started may still be running (and holding the
+ * port). Its pid was saved next to it; kill it if that pid is still an OBS.
+ */
+async function killLeftoverObs(home: string): Promise<void> {
+  const file = join(home, PID_FILE);
+  const raw = await readFile(file, 'utf8').catch(() => null);
+  if (raw === null) return;
+  await rm(file, { force: true });
+  const pid = Number(raw.trim());
+  if (!Number.isInteger(pid) || pid <= 0 || process.platform !== 'win32') return;
+  const run = promisify(execFile);
+  // Pids get reused: only touch it if it is still an obs64.exe.
+  const { stdout } = await run('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { windowsHide: true }).catch(
+    () => ({ stdout: '' }),
+  );
+  if (!/^"obs64\.exe"/im.test(stdout)) return;
+  console.log(`[obs:managed] stopping OBS left over from a previous run (pid ${pid})`);
+  await run('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }).catch(() => undefined);
 }
 
 const DISPLAY_FALLBACK_INPUT = 'Display Fallback';
@@ -385,18 +425,20 @@ async function selectMonitor(url: string, password: string, requested: number): 
 
 export async function startManagedObs(opts: ManagedObsOptions): Promise<ManagedObsHandle> {
   const root = repoRoot();
-  const exe = await resolveObsExe(opts.exePath);
+  const home = opts.obsDir ?? vendorObsDir();
+  const exe = await resolveObsExe(opts.exePath, opts.obsDir);
   if (!exe) {
     throw withCode(new Error(missingExeHint()), OBS_EXE_MISSING);
   }
+  await killLeftoverObs(home);
   const { port, bumped } = await pickPort(opts.port);
   if (bumped) {
     console.log(`[obs:managed] port ${opts.port} busy (another OBS?), using ${port} instead`);
   }
-  await ensureSeeded(root, opts.collection, opts.profile, opts.outDir);
+  await ensureSeeded(root, home, opts.collection, opts.profile, opts.outDir);
   warnIfNotElevated();
   const password = opts.password ?? defaultPassword();
-  await ensureWsConfig(root, port, password);
+  await ensureWsConfig(home, port, password);
   const url = `ws://127.0.0.1:${port}`;
   const args = [
     '--portable',
@@ -416,7 +458,7 @@ export async function startManagedObs(opts: ManagedObsOptions): Promise<ManagedO
     password,
   ];
   console.log(`[obs:managed] spawning ${exe} ${args.map((a) => (a === password ? '****' : a)).join(' ')}`);
-  const logPath = join(root, 'vendor/obs-portable/obs-managed.log');
+  const logPath = join(home, 'obs-managed.log');
   const logFd = await open(logPath, 'a').catch(() => null);
   const child = spawn(exe, args, {
     // OBS resolves data/ relative to its working directory (locale, modules);
@@ -452,8 +494,10 @@ export async function startManagedObs(opts: ManagedObsOptions): Promise<ManagedO
     await logFd?.close().catch(() => undefined);
   }
   console.log(`[obs:managed] pid=${child.pid} ws=${url} (${opts.visible ? 'visible' : 'hidden'}, portable)`);
-  console.log(`[obs:managed] log -> vendor/obs-portable/obs-managed.log`);
-  await waitForWsPort(root, port, child, logPath);
+  console.log(`[obs:managed] log -> ${logPath}`);
+  const pidFile = join(home, PID_FILE);
+  if (child.pid) await writeFile(pidFile, String(child.pid)).catch(() => undefined);
+  await waitForWsPort(home, port, child, logPath);
   await selectMonitor(url, password, opts.monitor ?? -1).catch((err: Error) => {
     console.warn(`[obs:managed] monitor select skipped: ${err.message}`);
   });
@@ -482,6 +526,7 @@ export async function startManagedObs(opts: ManagedObsOptions): Promise<ManagedO
         r();
       }
     });
+    await rm(pidFile, { force: true });
     console.log('[obs:managed] stopped');
   };
   return { child, url, password, logPath, stop };

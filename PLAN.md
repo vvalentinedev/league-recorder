@@ -297,6 +297,7 @@ vendor/obs-portable/    # fetched portable OBS (bundled in production)
   - Integration: BackendCore + mock LoL + mock OBS, a full match → a session that is `ready` and indexed.
   - Manual: a real match, with and without admin rights.
 - **Packaging:** electron-builder (NSIS installer, per-user). Portable OBS and `assets/obs` ship as `extraResources` and are copied into `%LOCALAPPDATA%` on first run (see App Shell → Paths).
+  - **MVP (2026-12-10):** before the installer, testers install with `npm install -g github:<owner>/league-recorder` and run `league-recorder` (`bin/league-recorder.js` starts Electron with the app folder). `prepare` builds on install; `files` ships only `bin/`, `dist/src/`, `dist/renderer/`, `assets/` and the doctor. OBS is installed on first use into `%LOCALAPPDATA%\league-recorder\obs` (`src/obs/install.ts`: pinned zip + SHA-256, or a copy of a checkout's `vendor/obs-portable`); recordings default to `Videos\League Recorder`; the main log goes to `%LOCALAPPDATA%\league-recorder\logs`. Issue #8 is fixed by this.
 
 ---
 

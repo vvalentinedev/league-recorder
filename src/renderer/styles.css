@@ -175,6 +175,14 @@ h3 {
   color: var(--danger);
   background: var(--danger-bg);
 }
+.banner.info {
+  color: var(--text);
+  background: var(--accent-bg);
+}
+.banner-meter {
+  width: 240px;
+  margin: 0 0 0 auto;
+}
 .banner .link {
   margin-left: auto;
 }

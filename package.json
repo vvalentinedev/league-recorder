@@ -2,9 +2,19 @@
   "name": "league-recorder",
   "version": "0.1.0",
   "private": true,
-  "description": "Auto-record League of Legends matches via a managed portable OBS + Live Client Data API",
+  "description": "Records your League of Legends matches automatically, with highlight markers. Windows.",
   "type": "module",
   "main": "dist/src/gui/main.js",
+  "bin": {
+    "league-recorder": "bin/league-recorder.js"
+  },
+  "files": [
+    "bin/",
+    "dist/src/",
+    "dist/renderer/",
+    "assets/",
+    "scripts/doctor.mjs"
+  ],
   "scripts": {
     "poc": "tsx src/index.ts",
     "poc:admin": "powershell -ExecutionPolicy Bypass -File scripts/run-admin.ps1",
@@ -20,12 +30,13 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check": "npm run typecheck && npm run lint && npm run test"
+    "check": "npm run typecheck && npm run lint && npm run test",
+    "prepare": "npm run build",
+    "start": "electron ."
   },
   "dependencies": {
+    "electron": "^45.6.1",
     "obs-websocket-js": "^5.0.8",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -34,10 +45,11 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
-    "electron": "^45.6.1",
     "eslint": "^10.16.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.15.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "tsx": "^4.7.0",
     "typescript": "^5.4.0",
     "typescript-eslint": "^8.75.0",

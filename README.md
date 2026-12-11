@@ -1,21 +1,44 @@
-# league-recorder — backend POC (managed portable OBS only)
+# League Recorder
 
-Auto-records League of Legends matches: watches the Live Client Data API, controls a bundled portable OBS via WebSocket, writes a session folder with highlight markers. No user OBS install or configuration needed.
+Records your League of Legends matches automatically, with markers for kills, objectives and other highlights. It runs in the system tray, watches the League Live Client API, and drives its own hidden copy of OBS: you don't need to install or set up OBS.
 
-## 1. Prereqs
+## Install
 
-- Node 18+
-- Windows (portable OBS bundle) — mock mode works anywhere, no OBS needed
-- Run as admin for reliable LoL game capture (Vanguard hook); window/display fallback otherwise
+Needs Windows 10 (1803) or newer and [Node.js 22+](https://nodejs.org/).
 
-## 2. Install
-
-```bash
-npm install
-npm run fetch:obs   # Windows: downloads pinned portable OBS 31.1.2 into vendor/obs-portable (ships with installer in production)
+```powershell
+npm install -g github:<owner>/league-recorder
+league-recorder
 ```
 
-## 3. Test WITHOUT LoL or OBS (mock match, recommended first)
+The first time it starts watching, the app downloads OBS Studio 31.1.2 (about 180 MB, checked against the release's SHA-256) into `%LOCALAPPDATA%\league-recorder\obs`. After that, play a match: it's recorded automatically.
+
+- **Recordings** go to `Videos\League Recorder` (change it in Settings). Recordings you don't keep are deleted 48 hours after the match, or sooner once they pass 50 GB, oldest first. Click the bookmark to keep one.
+- **Tray:** closing the window keeps the app running in the tray. Use the tray icon to reopen or quit it. **Launch at login** is in Settings.
+- **Game capture:** without admin rights OBS may fall back to window or display capture. Use the tray's **Restart as admin** if recordings come out black.
+- **Problems?** Run `league-recorder --doctor`, which checks the install and lists where files are kept. Logs are in `%LOCALAPPDATA%\league-recorder\logs`.
+- **Update:** run the same `npm install -g` command again. **Uninstall:** `npm uninstall -g league-recorder`, then delete `%LOCALAPPDATA%\league-recorder` and `%APPDATA%\league-recorder` (your recordings stay where they are).
+
+`league-recorder --help` lists the other options (`--background` starts in the tray only).
+
+## Development
+
+### 1. Prereqs
+
+- Node 22+
+- Windows for real recording; mock mode works anywhere, no OBS needed
+- Run as admin for reliable LoL game capture (Vanguard hook); window/display fallback otherwise
+
+### 2. Install
+
+```bash
+npm install         # also builds (the prepare script)
+npm run fetch:obs   # Windows: downloads portable OBS 31.1.2 into vendor/obs-portable for the CLI
+```
+
+The GUI keeps its own OBS in `%LOCALAPPDATA%\league-recorder\obs`; in a checkout with `vendor/obs-portable` it copies that instead of downloading.
+
+### 3. Test WITHOUT LoL or OBS (mock match, recommended first)
 
 Terminal 1 — fake League client (scripted 70s match: GameStart → kills → GameEnd):
 
@@ -31,7 +54,7 @@ npm run poc -- --mock-obs --lol-url=http://127.0.0.1:2998 --stop-delay-sec=3
 
 Expected: `GameStart detected` → `● START recording` → markers stream in → `GameEnd detected` → `■ STOP recording`. Output in `recordings/<timestamp>/markers.json`.
 
-## 4. Managed portable OBS (automatic, no setup)
+### 4. Managed portable OBS (automatic, no setup)
 
 The app spawns its own hidden portable OBS (`vendor/obs-portable`, `--portable --minimize-to-tray`) with a pre-seeded `League Recorder` scene (game capture → window → display fallback), 1080p60 mkv profile (x264; NVENC detection lands in roadmap step 3), and random WebSocket password on `127.0.0.1:4455` (auto-bumps if busy). Recording path is patched to your `--out` dir on every launch.
 
@@ -43,7 +66,7 @@ npm run poc -- --lol-url=http://127.0.0.1:2998 --stop-delay-sec=3
 npm run poc:admin -- --lol-url=http://127.0.0.1:2998 --stop-delay-sec=3
 ```
 
-If you see `[obs:managed] pid=...` then `[obs] connected`, the wiring is correct. Logs: `vendor/obs-portable/obs-managed.log` + `vendor/obs-portable/config/obs-studio/logs/`.
+If you see `[obs:managed] pid=...` then `[obs] connected`, the wiring is correct. Logs: `<OBS folder>/obs-managed.log` + `<OBS folder>/config/obs-studio/logs/` (the CLI's OBS folder is `vendor/obs-portable`, the GUI's is `%LOCALAPPDATA%\league-recorder\obs`).
 
 First verify the picture with a visible OBS window (check the game appears in preview, note which monitor it's on):
 
@@ -52,7 +75,7 @@ npm run poc -- --obs-visible --lol-url=http://127.0.0.1:2998 --stop-delay-sec=3
 # wrong monitor in preview? pass --obs-monitor=1 (see monitors list in startup log)
 ```
 
-## 5. Run against a real League match
+### 5. Run against a real League match
 
 Play a match (or vs AI / custom), then (elevated):
 
@@ -77,7 +100,7 @@ All CLI flags (`npm run poc -- --help`):
 | `--stop-delay-sec` | `15` | Delay after GameEnd |
 | `--out` | `./recordings` | Session output dir |
 
-## 6. Output format
+### 6. Output format
 
 ```
 recordings/2026-09-05T.../
@@ -89,7 +112,7 @@ recordings/2026-09-05T.../
 
 OBS records into `--out` (set at runtime via WebSocket); on stop the file is moved into the session folder as `video.mkv` and linked from `meta.json`. Shutdown waits for the mux to finalize so Ctrl+C no longer loses the file.
 
-## 7. Typecheck / build
+### 7. Typecheck / build
 
 ```bash
 npm run typecheck
@@ -99,7 +122,7 @@ npm run check      # all three
 npm run build
 ```
 
-## 8. Desktop GUI (Electron, background-first)
+### 8. Desktop GUI (Electron, background-first)
 
 Tray-first app: boots hidden, watches automatically, dashboard opens on demand.
 
@@ -108,7 +131,9 @@ npm run gui:dev   # build + open dashboard (dev)
 npm run gui:bg    # build + run tray-only (background mode)
 ```
 
-Behavior: single instance (second launch focuses dashboard), closing the window hides to tray, `Launch at login` setting uses `--background`, unelevated by default with `Restart as admin` tray item for game capture. Settings persist to the Electron `userData` folder.
+Behavior: single instance (second launch focuses dashboard), closing the window hides to tray, `Launch at login` setting registers `electron.exe <app folder> --background` under `HKCU\...\Run`, unelevated by default with `Restart as admin` tray item for game capture. Settings persist to `%APPDATA%\league-recorder\settings.json`; the main-process log goes to `%LOCALAPPDATA%\league-recorder\logs\main.log`.
+
+To try the packaged install without touching your global npm: `npm pack`, then `npm install -g --prefix <some folder> <the .tgz>` and run `<some folder>\league-recorder.cmd`.
 
 The window is a React app (`src/renderer/`, built by Vite into `dist/renderer/`):
 

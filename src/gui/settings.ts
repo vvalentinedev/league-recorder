@@ -9,7 +9,7 @@ export const MAX_STORAGE_GB = 100_000;
 
 const clampInt = (n: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(n)));
 
-export function defaultGuiSettings(): GuiSettings {
+export function defaultGuiSettings(overrides: Partial<GuiSettings> = {}): GuiSettings {
   return {
     obsPort: 4455,
     obsExe: undefined,
@@ -28,11 +28,11 @@ export function defaultGuiSettings(): GuiSettings {
     autoStartWatching: true,
     maxAgeHours: 48,
     maxStorageGb: 50,
+    ...overrides,
   };
 }
 
-function sanitize(raw: Partial<GuiSettings>): GuiSettings {
-  const d = defaultGuiSettings();
+function sanitize(raw: Partial<GuiSettings>, d: GuiSettings = defaultGuiSettings()): GuiSettings {
   const num = (v: unknown, fallback: number): number => {
     const n = Number(v);
     return Number.isFinite(n) ? n : fallback;
@@ -58,12 +58,14 @@ function sanitize(raw: Partial<GuiSettings>): GuiSettings {
   };
 }
 
-export async function loadGuiSettings(filePath: string): Promise<GuiSettings> {
+/** `defaults` fill in whatever the file doesn't set (or everything, on first run). */
+export async function loadGuiSettings(filePath: string, defaults: GuiSettings = defaultGuiSettings()): Promise<GuiSettings> {
   try {
-    const raw = await readFile(filePath, 'utf8');
-    return sanitize(JSON.parse(raw) as Partial<GuiSettings>);
+    // Editors such as Notepad may save a byte-order mark, which JSON.parse rejects.
+    const raw = (await readFile(filePath, 'utf8')).replace(/^\uFEFF/, '');
+    return sanitize(JSON.parse(raw) as Partial<GuiSettings>, defaults);
   } catch {
-    return defaultGuiSettings();
+    return defaults;
   }
 }
 

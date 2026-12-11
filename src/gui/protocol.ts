@@ -17,7 +17,8 @@ export interface ServiceState {
 export interface ServiceGuiEvent {
   // 'library': sessions were created, finalized or deleted (data: LibraryChange); the renderer refetches the list.
   // 'storage': fresh StorageInfo in data (like 'state', not a log line).
-  kind: 'log' | 'phase' | 'game-start' | 'marker' | 'game-end' | 'state' | 'error' | 'library' | 'storage';
+  // 'setup': first-run OBS install progress (data: SetupProgress).
+  kind: 'log' | 'phase' | 'game-start' | 'marker' | 'game-end' | 'state' | 'error' | 'library' | 'storage' | 'setup';
   message: string;
   at: string;
   data?: unknown;
@@ -37,6 +38,13 @@ export interface LibrarySession {
   expiresAt: string | null;
   /** partial: never finalized (the app stopped mid-match). */
   status: 'recording' | 'ready' | 'partial';
+}
+
+export interface SetupProgress {
+  phase: 'copy' | 'download' | 'extract' | 'done' | 'error';
+  receivedBytes?: number;
+  totalBytes?: number;
+  error?: string;
 }
 
 export interface LibraryChange {

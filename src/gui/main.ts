@@ -15,14 +15,19 @@ import {
 import { GB, planCleanup, type StoragePolicy } from '../core/media/storage.js';
 import type { DiskSpaceReader } from '../core/media/housekeeping.js';
 import { Housekeeper, gb } from './housekeeper.js';
-import type { LibraryChange } from './protocol.js';
+import type { LibraryChange, SetupProgress } from './protocol.js';
 import { BackendService, type ServiceGuiEvent } from './service.js';
-import { loadGuiSettings, saveGuiSettings, type GuiSettings } from './settings.js';
+import { defaultGuiSettings, loadGuiSettings, saveGuiSettings, type GuiSettings } from './settings.js';
+import { logsDir, obsDir } from '../app-paths.js';
+import { OBS_VERSION, installObs, isObsInstalled } from '../obs/install.js';
+import { vendorObsDir } from '../obs/manager.js';
+import { startFileLog } from './file-log.js';
 import { mergeRendererSettings } from './ipc-validate.js';
 import { handleMediaProtocol, registerMediaScheme } from './media-protocol.js';
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
+else startFileLog(logsDir());
 registerMediaScheme();
 
 let win: BrowserWindow | null = null;
@@ -160,6 +165,7 @@ function buildMenu(): Menu {
         void mkdir(dir, { recursive: true }).then(() => shell.openPath(dir));
       },
     },
+    { label: 'Open logs folder', click: () => void shell.openPath(logsDir()) },
     { type: 'separator' },
     {
       label: 'Launch at login',
@@ -185,8 +191,11 @@ async function applyLoginItem(): Promise<void> {
   try {
     app.setLoginItemSettings({
       openAtLogin: settings.launchAtLogin,
+      name: 'League Recorder',
+      path: process.execPath,
+      // Unpackaged (npm install), process.execPath is electron.exe: it needs the app folder too.
       // Hidden start is driven by --background (openAsHidden was macOS-only and removed in Electron 3x+).
-      args: ['--background'],
+      args: app.isPackaged ? ['--background'] : [app.getAppPath(), '--background'],
     });
   } catch {
     /* noop on platforms without support */
@@ -212,8 +221,11 @@ async function startWatching(manual = false): Promise<void> {
     return;
   }
   try {
-    await service.start(settings);
+    await ensureObs();
+    // An obsExe override (debug) keeps that OBS's own folder.
+    await service.start(settings, settings.obsExe ? undefined : obsDir());
   } catch (err) {
+    console.error(`[gui] start failed: ${(err as Error).message}`);
     // Boot-time auto-start failures surface in status/log only — no modal on every launch.
     if (manual) {
       await dialog.showMessageBox({
@@ -224,6 +236,43 @@ async function startWatching(manual = false): Promise<void> {
     }
   }
   updateTray();
+}
+
+/** Goes to the window only: progress ticks would flood the log buffer. */
+function sendSetup(data: SetupProgress): void {
+  win?.webContents.send('recorder:event', {
+    kind: 'setup',
+    message: `OBS setup: ${data.phase}`,
+    at: new Date().toISOString(),
+    data,
+  } satisfies ServiceGuiEvent);
+}
+
+let obsInstall: Promise<void> | null = null;
+
+/** First run: install the managed OBS into the app's data folder. */
+function ensureObs(): Promise<void> {
+  if (!settings || settings.mockObs || settings.obsExe || isObsInstalled(obsDir())) return Promise.resolve();
+  obsInstall ??= (async () => {
+    const vendor = vendorObsDir();
+    const localCopy = isObsInstalled(vendor) ? vendor : undefined;
+    const log = (message: string, kind: ServiceGuiEvent['kind'] = 'log') =>
+      service.emitEvent({ kind, message: `[setup] ${message}`, at: new Date().toISOString() });
+    log(localCopy ? `copying OBS from ${localCopy} to ${obsDir()}` : `downloading OBS ${OBS_VERSION} (about 180 MB) to ${obsDir()}`);
+    try {
+      await installObs(obsDir(), { localCopy, onProgress: sendSetup });
+      log('OBS installed');
+    } catch (err) {
+      const message = (err as Error).message;
+      sendSetup({ phase: 'error', error: message });
+      log(`OBS setup failed: ${message}`, 'error');
+      service.reportError(`OBS setup failed: ${message.split('\n')[0]}`);
+      throw new Error(`OBS setup failed: ${message}`, { cause: err });
+    } finally {
+      obsInstall = null;
+    }
+  })();
+  return obsInstall;
 }
 
 async function stopWatching(): Promise<void> {
@@ -405,7 +454,10 @@ function setupTray(): void {
 
 async function boot(): Promise<void> {
   await app.whenReady();
-  settings = await loadGuiSettings(settingsPath());
+  settings = await loadGuiSettings(
+    settingsPath(),
+    defaultGuiSettings({ outDir: join(app.getPath('videos'), 'League Recorder') }),
+  );
   if (!isAbsolute(settings.outDir)) settings.outDir = resolve(findAppRoot(), settings.outDir);
   await applyLoginItem();
   handleMediaProtocol(resolveOutDir);
@@ -413,6 +465,7 @@ async function boot(): Promise<void> {
   setupTray();
   service.onEvent((e) => {
     win?.webContents.send('recorder:event', e);
+    if (e.kind !== 'state' && e.kind !== 'storage') console.log(`[${e.kind}] ${e.message}`);
     if (e.kind === 'state' || e.kind === 'phase' || e.kind === 'game-start' || e.kind === 'game-end') updateTray();
     if (e.kind === 'library' && (e.data as LibraryChange | undefined)?.change === 'finalized') {
       void housekeeper.sweep('match saved').catch(() => undefined);
@@ -421,10 +474,11 @@ async function boot(): Promise<void> {
   service.setStartGuard(() => housekeeper.canStart());
   housekeeper.start();
 
-  if (settings.autoStartWatching) await startWatching();
-  else updateTray();
-
+  // Open the window first: starting to watch can take a while (first run downloads OBS).
   if (!isBackground() || wantsGui()) await showWindow();
+
+  if (settings.autoStartWatching) void startWatching();
+  else updateTray();
 
   app.on('activate', () => void showWindow());
   app.on('window-all-closed', () => {

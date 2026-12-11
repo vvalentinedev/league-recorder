@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { RecorderApi, ServiceGuiEvent, ServiceState, StorageInfo } from '../gui/protocol.js';
+import type { RecorderApi, ServiceGuiEvent, ServiceState, SetupProgress, StorageInfo } from '../gui/protocol.js';
 
 declare global {
   interface Window {
@@ -14,6 +14,8 @@ export interface BackendView {
   state: ServiceState | null;
   /** Recordings usage and free disk space; pushed after every check. */
   storage: StorageInfo | null;
+  /** First-run OBS install progress, while it runs (or its error). */
+  setup: SetupProgress | null;
   logs: ServiceGuiEvent[];
   /** Bumps when sessions were created, finalized or a match ended: refetch the library. */
   libraryTick: number;
@@ -27,6 +29,7 @@ const MAX_LOGS = 500;
 export function useBackend(api: RecorderApi): BackendView {
   const [state, setState] = useState<ServiceState | null>(null);
   const [storage, setStorage] = useState<StorageInfo | null>(null);
+  const [setup, setSetup] = useState<SetupProgress | null>(null);
   const [logs, setLogs] = useState<ServiceGuiEvent[]>([]);
   const [libraryTick, setLibraryTick] = useState(0);
   const [markerTick, setMarkerTick] = useState(0);
@@ -37,6 +40,11 @@ export function useBackend(api: RecorderApi): BackendView {
     const off = api.onEvent((e) => {
       if (e.kind === 'state') {
         if (e.data) setState(e.data as ServiceState);
+        return;
+      }
+      if (e.kind === 'setup') {
+        const p = e.data as SetupProgress;
+        setSetup(p.phase === 'done' ? null : p);
         return;
       }
       if (e.kind === 'storage') {
@@ -61,7 +69,7 @@ export function useBackend(api: RecorderApi): BackendView {
     };
   }, [api]);
 
-  return { state, storage, logs, libraryTick, markerTick, bootError };
+  return { state, storage, setup, logs, libraryTick, markerTick, bootError };
 }
 
 export function errorMessage(err: unknown): string {

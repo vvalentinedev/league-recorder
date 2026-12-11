@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { RecorderApi, ServiceState, StorageInfo } from '../gui/protocol.js';
+import type { RecorderApi, ServiceState, SetupProgress, StorageInfo } from '../gui/protocol.js';
 import { formatBytes } from './format';
 import { bridge, errorMessage, useBackend } from './backend';
 import { LogView } from './views/LogView';
@@ -21,6 +21,26 @@ function statusOf(s: ServiceState | null): { label: string; tone: string } {
   if (s.inGame) return { label: 'In game', tone: 'ingame' };
   if (s.running) return { label: 'Watching for matches', tone: 'watching' };
   return { label: 'Not watching', tone: 'idle' };
+}
+
+function SetupBanner({ setup }: { setup: SetupProgress }) {
+  const { phase, receivedBytes = 0, totalBytes } = setup;
+  const text =
+    phase === 'download'
+      ? `Downloading OBS for recording (first run): ${formatBytes(receivedBytes)}${totalBytes ? ` of ${formatBytes(totalBytes)}` : ''}`
+      : phase === 'extract'
+        ? 'Unpacking OBS…'
+        : 'Copying OBS…';
+  return (
+    <div className="banner info">
+      <span>{text}</span>
+      {phase === 'download' && totalBytes ? (
+        <div className="meter banner-meter">
+          <div style={{ width: `${Math.min(100, (receivedBytes / totalBytes) * 100)}%` }} />
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 function diskNote(s: StorageInfo | null): { text: string; tone: 'warn' | 'danger' } | null {
@@ -105,6 +125,7 @@ function Shell({ api }: { api: RecorderApi }) {
         </div>
       )}
 
+      {backend.setup && backend.setup.phase !== 'error' && <SetupBanner setup={backend.setup} />}
       {disk && hiddenDiskNote !== disk.text && (
         <div className={`banner ${disk.tone}`}>
           <span>{disk.text}</span>

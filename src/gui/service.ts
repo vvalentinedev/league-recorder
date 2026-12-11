@@ -51,6 +51,11 @@ export class BackendService extends EventEmitter {
     this.startGuard = fn;
   }
 
+  /** Show an error that happened outside the service (e.g. OBS setup) in the status. */
+  reportError(message: string): void {
+    this.setState({ lastError: message });
+  }
+
   /** Stop the current recording but keep watching. */
   async stopRecording(reason: string): Promise<void> {
     await this.h?.recorder.stopNow(reason);
@@ -92,7 +97,8 @@ export class BackendService extends EventEmitter {
     this.emitEvent({ kind: 'state', message: 'state', at: now(), data: this.getState() });
   }
 
-  async start(config: AppConfig): Promise<void> {
+  /** `obsDir`: where the managed OBS lives (the installed app's data folder). */
+  async start(config: AppConfig, obsDir?: string): Promise<void> {
     if (this.h) return;
     this.markers = [];
     this.setState({
@@ -127,6 +133,7 @@ export class BackendService extends EventEmitter {
           outDir: config.outDir,
           visible: config.obsVisible,
           monitor: config.obsMonitor,
+          obsDir,
         });
         obs.configure(managed.url, managed.password);
         this.emitEvent({ kind: 'log', message: `[obs:managed] pid=${managed.child.pid}`, at: now() });
@@ -135,11 +142,10 @@ export class BackendService extends EventEmitter {
         let hint = (err as Error).message;
         let short = (err as Error).message;
         if (code === OBS_EXE_MISSING) {
-          short = 'Portable OBS not found — watcher not started.';
+          short = 'OBS is not installed — watcher not started.';
           hint =
-            'Portable OBS not found (vendor/obs-portable).\n' +
-            'For testing without OBS, enable "Mock OBS" in Settings and start watching again.\n' +
-            'For real recording, fetch it once via PowerShell: npm run fetch:obs';
+            `OBS not found${obsDir ? ` in ${obsDir}` : ''}. Start watching again to install it.\n` +
+            'For testing without OBS, enable "Mock OBS" in Settings.';
         }
         if (code === OBS_WS_TIMEOUT) hint += `\n${wsTimeoutHint(config.obsPort)}`;
         this.setState({ lastError: short });

@@ -1,47 +1,96 @@
-// Self-check for the Electron GUI setup. Run: npm run gui:doctor
-// Fails with actionable guidance when the per-OS Electron binary or build output is missing.
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+// Install check: `league-recorder --doctor` (or `npm run gui:doctor` in a checkout).
+// Reports what's missing with a fix, and where the app keeps its files.
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, statfsSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const root = process.cwd();
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const isWin = process.platform === 'win32';
 let ok = true;
 
-function check(label, rel, hint) {
-  const found = existsSync(join(root, rel));
-  console.log(`${found ? 'PASS' : 'FAIL'}  ${label} (${rel})`);
-  if (!found) {
+function report(pass, label, detail, fix) {
+  console.log(`${pass ? 'PASS' : 'FAIL'}  ${label}${detail ? `: ${detail}` : ''}`);
+  if (!pass) {
     ok = false;
-    console.log(`      -> ${hint}`);
+    if (fix) console.log(`      -> ${fix}`);
+  }
+}
+const info = (label, detail) => console.log(`INFO  ${label}: ${detail}`);
+
+console.log(`[doctor] league-recorder in ${root}`);
+console.log(`[doctor] platform=${process.platform} arch=${process.arch} node=${process.version}`);
+report(Number(process.versions.node.split('.')[0]) >= 22, 'Node 22+', process.version, 'install Node 22 LTS or newer');
+report(isWin, 'Windows', process.platform, 'recording needs Windows (mock mode runs anywhere)');
+
+let electronPath = null;
+try {
+  electronPath = createRequire(import.meta.url)('electron');
+} catch {
+  /* reported below */
+}
+report(
+  Boolean(electronPath && existsSync(electronPath)),
+  'Electron binary',
+  electronPath ?? 'not found',
+  'reinstall so the Electron binary downloads (run the install from PowerShell or cmd, not WSL)',
+);
+
+const built = ['dist/src/gui/main.js', 'dist/src/gui/preload.js', 'dist/renderer/index.html'];
+const missing = built.filter((rel) => !existsSync(join(root, rel)));
+report(missing.length === 0, 'Built app', missing.length ? `missing ${missing.join(', ')}` : 'ok', 'run `npm run build`');
+
+if (!existsSync(join(root, 'dist/src/app-paths.js'))) {
+  console.log('[doctor] FAILED: build the app first to see file locations');
+  process.exit(1);
+}
+const paths = await import(pathToFileURL(join(root, 'dist/src/app-paths.js')).href);
+
+const obsExe = paths.obsExeIn(paths.obsDir());
+if (existsSync(obsExe)) report(true, 'OBS', obsExe);
+else info('OBS', `not installed yet; the app installs it into ${paths.obsDir()} the first time it starts watching`);
+
+const settingsFile = join(paths.userDataDir(), 'settings.json');
+let settings = {};
+try {
+  settings = JSON.parse(readFileSync(settingsFile, 'utf8'));
+  info('Settings', settingsFile);
+} catch {
+  info('Settings', `${settingsFile} (not created yet: defaults apply)`);
+}
+
+const rawOut = typeof settings.outDir === 'string' ? settings.outDir : join(homedir(), 'Videos', 'League Recorder');
+const outDir = isAbsolute(rawOut) ? rawOut : resolve(root, rawOut);
+info('Recordings', outDir);
+info('Limits', `delete after ${settings.maxAgeHours ?? 48} h, at most ${settings.maxStorageGb ?? 50} GB`);
+let probe = outDir;
+while (!existsSync(probe) && dirname(probe) !== probe) probe = dirname(probe);
+try {
+  const s = statfsSync(probe);
+  const free = (s.bavail * s.bsize) / 1024 ** 3;
+  report(free >= 10, 'Free space on the recordings drive', `${free.toFixed(1)} GB`, 'free up space: a match takes a few GB');
+} catch {
+  info('Free space', 'could not be read');
+}
+
+info('Logs', paths.logsDir());
+
+if (isWin) {
+  try {
+    const out = execFileSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', '/v', 'League Recorder'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    info('Launch at login', out.trim().split('\n').pop().trim());
+  } catch {
+    info('Launch at login', 'off');
   }
 }
 
-console.log(`[doctor] platform=${process.platform} node=${process.version}`);
-if (Number(process.versions.node.split('.')[0]) < 18) {
-  ok = false;
-  console.log('FAIL  Node 18+ required -> install Node 18 LTS or newer');
-}
-
-check(
-  'Electron launcher shim',
-  isWin ? 'node_modules/.bin/electron.cmd' : 'node_modules/.bin/electron',
-  isWin
-    ? 'run `npm install` in PowerShell (not WSL) so npm generates the Windows shim'
-    : 'run `npm install` to restore node_modules',
-);
-check(
-  'Electron binary',
-  isWin ? 'node_modules/electron/dist/electron.exe' : 'node_modules/electron/dist/electron',
-  isWin
-    ? 'run `npm install` in PowerShell so the win32 Electron binary is downloaded (a WSL/Linux install cannot run on Windows)'
-    : 'run `npm install` to download the Electron binary for this OS',
-);
-check('Compiled main', 'dist/src/gui/main.js', 'run `npm run build` first');
-check('Compiled preload', 'dist/src/gui/preload.js', 'run `npm run build` first');
-check('Renderer HTML', 'dist/renderer/index.html', 'run `npm run build` first');
-
 if (!ok) {
-  console.log('[doctor] FAILED — fix the items above, then retry `npm run gui:dev`');
+  console.log('[doctor] FAILED: fix the items above, then run `league-recorder` again');
   process.exit(1);
 }
-console.log('[doctor] OK — try `npm run gui:dev`');
+console.log('[doctor] OK');
