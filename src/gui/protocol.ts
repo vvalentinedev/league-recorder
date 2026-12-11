@@ -118,6 +118,8 @@ export interface SettingsData {
   maxAgeHours: number;
   /** Recordings that aren't kept may use at most this many GB; the oldest are deleted first. */
   maxStorageGb: number;
+  /** The "still running in the tray" notice was shown (once, on the first window close). */
+  trayHintShown?: boolean;
 }
 
 /** Game capture: OBS runs as admin through a scheduled task (see obs/elevated.ts). */

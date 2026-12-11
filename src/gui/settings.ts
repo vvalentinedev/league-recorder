@@ -24,7 +24,7 @@ export function defaultGuiSettings(overrides: Partial<GuiSettings> = {}): GuiSet
     outOfGamePollMs: 5000,
     stopDelaySec: 0,
     outDir: './recordings',
-    launchAtLogin: false,
+    launchAtLogin: true,
     autoStartWatching: true,
     maxAgeHours: 48,
     maxStorageGb: 50,
@@ -51,10 +51,11 @@ function sanitize(raw: Partial<GuiSettings>, d: GuiSettings = defaultGuiSettings
     outOfGamePollMs: num(raw.outOfGamePollMs, d.outOfGamePollMs),
     stopDelaySec: num(raw.stopDelaySec, d.stopDelaySec),
     outDir: typeof raw.outDir === 'string' && raw.outDir ? raw.outDir : d.outDir,
-    launchAtLogin: Boolean(raw.launchAtLogin),
+    launchAtLogin: raw.launchAtLogin === undefined ? d.launchAtLogin : Boolean(raw.launchAtLogin),
     autoStartWatching: raw.autoStartWatching === undefined ? true : Boolean(raw.autoStartWatching),
     maxAgeHours: clampInt(num(raw.maxAgeHours, d.maxAgeHours), 1, MAX_AGE_HOURS),
     maxStorageGb: clampInt(num(raw.maxStorageGb, d.maxStorageGb), 1, MAX_STORAGE_GB),
+    trayHintShown: Boolean(raw.trayHintShown),
   };
 }
 

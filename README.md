@@ -16,10 +16,10 @@ league-recorder
 The first time it starts watching, the app downloads OBS Studio 31.1.2 (about 180 MB, checked against the release's SHA-256) into `%LOCALAPPDATA%\league-recorder\obs`. After that, play a match: it's recorded automatically.
 
 - **Recordings** go to `Videos\League Recorder` (change it in Settings). Recordings you don't keep are deleted 48 hours after the match, or sooner once they pass 50 GB, oldest first. Click the bookmark to keep one.
-- **Tray:** closing the window keeps the app running in the tray. Use the tray icon to reopen or quit it. **Launch at login** is in Settings.
+- **Tray:** closing the window keeps the app running in the tray. Use the tray icon to reopen or quit it. The first run adds **League Recorder** to the Start menu and turns on **Launch at login** (it starts in the tray; turn it off in Settings).
 - **Game capture:** Capturing League directly needs OBS to run as admin; without it OBS records the window or the screen, which can come out black. Turn on **Settings → Game capture**: Windows asks for admin rights once, OBS is copied to `C:\Program Files\League Recorder` (only admins can change it) and a scheduled task, *League Recorder OBS*, runs it as admin from then on. The app itself never runs as admin.
 - **Problems?** Run `league-recorder --doctor`, which checks the install and lists where files are kept. Logs are in `%LOCALAPPDATA%\league-recorder\logs`.
-- **Update:** run `npm install -g` with the newer release's link. **Uninstall:** turn game capture off in Settings first (that removes the task and the Program Files copy; it needs admin, so `npm uninstall` can't do it). Then `npm uninstall -g league-recorder`, and delete `%LOCALAPPDATA%\league-recorder` and `%APPDATA%\league-recorder` (your recordings stay where they are).
+- **Update:** run `npm install -g` with the newer release's link. **Uninstall:** in Settings, first turn off game capture (that removes the task and the Program Files copy; it needs admin, so `npm uninstall` can't do it) and Launch at login. Then `npm uninstall -g league-recorder`, and delete the Start menu shortcut, `%LOCALAPPDATA%\league-recorder` and `%APPDATA%\league-recorder` (your recordings stay where they are).
 
 `league-recorder --help` lists the other options (`--background` starts in the tray only).
 

@@ -33,6 +33,9 @@ import { startFileLog } from './file-log.js';
 import { mergeRendererSettings } from './ipc-validate.js';
 import { handleMediaProtocol, registerMediaScheme } from './media-protocol.js';
 
+/** Windows ties notifications to this id; the Start menu shortcut carries the same one. */
+const APP_USER_MODEL_ID = 'league-recorder';
+
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
 else startFileLog(logsDir());
@@ -135,12 +138,51 @@ async function createWindow(): Promise<BrowserWindow> {
     if (quitting) return;
     e.preventDefault();
     win?.hide();
+    void showTrayHintOnce();
   });
   return win;
 }
 
 async function showWindow(): Promise<void> {
   await createWindow();
+}
+
+/** First close: closing the window doesn't quit, say where the app went. */
+async function showTrayHintOnce(): Promise<void> {
+  if (!settings || settings.trayHintShown) return;
+  settings = { ...settings, trayHintShown: true };
+  await saveGuiSettings(settingsPath(), settings).catch(() => undefined);
+  notify(
+    'League Recorder is still running',
+    'It keeps recording your matches from the tray. Click the tray icon to open it, or right-click it to quit.',
+  );
+}
+
+function startMenuShortcutPath(): string {
+  return join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'League Recorder.lnk');
+}
+
+/**
+ * npm installs only a terminal command: the shortcut lets people find the app
+ * in the Start menu. Created on first run; afterwards only kept pointing at
+ * this install (so deleting it sticks).
+ */
+function syncStartMenuShortcut(create: boolean): void {
+  if (process.platform !== 'win32') return;
+  const file = startMenuShortcutPath();
+  const exists = existsSync(file);
+  if (!exists && !create) return;
+  const ok = shell.writeShortcutLink(file, exists ? 'replace' : 'create', {
+    target: process.execPath,
+    // Unpackaged (npm install), electron.exe needs the app folder.
+    args: app.isPackaged ? '' : `"${app.getAppPath()}"`,
+    description: 'Records your League of Legends matches',
+    icon: process.execPath,
+    iconIndex: 0,
+    appUserModelId: APP_USER_MODEL_ID,
+  });
+  if (!ok) console.warn(`[gui] could not write the Start menu shortcut ${file}`);
+  else if (!exists) console.log(`[gui] Start menu shortcut -> ${file}`);
 }
 
 function trayLabel(): string {
@@ -512,10 +554,15 @@ function setupIpc(): void {
   });
 }
 
-function setupTray(): void {
+async function trayIcon(): Promise<Electron.NativeImage> {
   const iconPath = resolveResource('tray.png') ?? resolveResource('icon.png');
-  const icon = iconPath ? nativeImage.createFromPath(iconPath) : undefined;
-  tray = new Tray(icon ?? nativeImage.createEmpty());
+  if (iconPath) return nativeImage.createFromPath(iconPath);
+  // No icon of our own yet: use the one in electron.exe (an empty image is invisible).
+  return app.getFileIcon(process.execPath, { size: 'small' }).catch(() => nativeImage.createEmpty());
+}
+
+async function setupTray(): Promise<void> {
+  tray = new Tray(await trayIcon());
   tray.setToolTip('League Recorder');
   tray.setContextMenu(buildMenu());
   tray.on('click', () => void showWindow());
@@ -524,15 +571,19 @@ function setupTray(): void {
 
 async function boot(): Promise<void> {
   await app.whenReady();
+  if (process.platform === 'win32') app.setAppUserModelId(APP_USER_MODEL_ID);
+  const firstRun = !existsSync(settingsPath());
   settings = await loadGuiSettings(
     settingsPath(),
     defaultGuiSettings({ outDir: join(app.getPath('videos'), 'League Recorder') }),
   );
   if (!isAbsolute(settings.outDir)) settings.outDir = resolve(findAppRoot(), settings.outDir);
+  if (firstRun) await saveGuiSettings(settingsPath(), settings).catch(() => undefined);
   await applyLoginItem();
+  syncStartMenuShortcut(firstRun);
   handleMediaProtocol(resolveOutDir);
   setupIpc();
-  setupTray();
+  await setupTray();
   service.onEvent((e) => {
     win?.webContents.send('recorder:event', e);
     if (e.kind !== 'state' && e.kind !== 'storage') console.log(`[${e.kind}] ${e.message}`);
