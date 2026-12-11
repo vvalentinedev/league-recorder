@@ -7,7 +7,7 @@ Records your League of Legends matches automatically, with markers for kills, ob
 Needs Windows 10 (1803) or newer and [Node.js 22+](https://nodejs.org/).
 
 ```powershell
-npm install -g https://github.com/<owner>/league-recorder/releases/download/v0.1.0/league-recorder-0.1.0.tgz
+npm install -g https://github.com/vvalentinedev/league-recorder/releases/download/v0.1.0/league-recorder-0.1.0.tgz
 league-recorder
 ```
 
