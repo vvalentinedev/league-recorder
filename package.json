@@ -31,7 +31,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "check": "npm run typecheck && npm run lint && npm run test",
-    "prepare": "node scripts/prepare.mjs",
+    "prepare": "npm run build",
     "start": "electron ."
   },
   "dependencies": {
