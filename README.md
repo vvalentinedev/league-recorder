@@ -2,6 +2,8 @@
 
 Records your League of Legends matches automatically, with markers for kills, objectives and other highlights. It runs in the system tray, watches the League Live Client API, and drives its own hidden copy of OBS: you don't need to install or set up OBS.
 
+<img width="1259" height="773" alt="league-recorder" src="https://github.com/user-attachments/assets/953abe82-fede-4753-974b-5cc871a527cf" />
+
 ## Install
 
 Needs Windows 10 (1803) or newer and [Node.js 22+](https://nodejs.org/).
