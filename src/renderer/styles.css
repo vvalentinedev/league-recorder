@@ -728,3 +728,90 @@ small {
 .kind-marker .log-kind {
   color: var(--accent);
 }
+
+/* ---------- welcome wizard ---------- */
+
+.welcome {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: 24px;
+  overflow-y: auto;
+}
+.welcome-card {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+  max-width: 600px;
+  padding: 28px 32px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.welcome-steps {
+  display: flex;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.welcome-steps li {
+  flex: 1;
+  padding-top: 8px;
+  border-top: 3px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+}
+.welcome-steps li.done {
+  border-top-color: var(--accent);
+}
+.welcome-steps li.active {
+  border-top-color: var(--accent);
+  color: var(--text);
+}
+.welcome-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 240px;
+}
+.welcome-body h2 {
+  font-size: 20px;
+}
+.welcome-body p {
+  margin: 0;
+}
+.field .field-row input:not([type='checkbox']) {
+  flex: 1;
+}
+.welcome-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding-left: 18px;
+}
+.welcome-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.welcome-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.tone-kept {
+  color: var(--kept);
+}
+
+select {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}

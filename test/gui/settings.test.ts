@@ -19,6 +19,14 @@ describe('loadGuiSettings', () => {
     expect(await loadGuiSettings(join(dir, 'missing.json'), defaults)).toEqual(defaults);
   });
 
+  it('treats a file from before the welcome wizard as set up', async () => {
+    const file = join(dir, 'settings.json');
+    await writeFile(file, JSON.stringify({ outDir: 'D:/rec' }));
+    expect((await loadGuiSettings(file, defaults)).setupDone).toBe(true);
+    await writeFile(file, JSON.stringify({ outDir: 'D:/rec', setupDone: false }));
+    expect((await loadGuiSettings(file, defaults)).setupDone).toBe(false);
+  });
+
   it('reads a file saved with a byte-order mark', async () => {
     const file = join(dir, 'settings.json');
     await writeFile(file, '\uFEFF' + JSON.stringify({ outDir: 'D:/rec', maxStorageGb: 20 }));

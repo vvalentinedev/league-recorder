@@ -120,6 +120,15 @@ export interface SettingsData {
   maxStorageGb: number;
   /** The "still running in the tray" notice was shown (once, on the first window close). */
   trayHintShown?: boolean;
+  /** The welcome wizard was finished (or this install predates it). Until then the app doesn't start watching. */
+  setupDone?: boolean;
+}
+
+/** The managed OBS for the welcome wizard: installed, or how its download is going. */
+export interface ObsSetupStatus {
+  installed: boolean;
+  /** The current or last install attempt; null if none ran in this session. */
+  progress: SetupProgress | null;
 }
 
 /** Game capture: OBS runs as admin through a scheduled task (see obs/elevated.ts). */
@@ -153,5 +162,12 @@ export interface RecorderApi {
   getGameCapture(): Promise<GameCaptureStatus>;
   /** Shows a Windows admin prompt; stops and restarts watching around the change. */
   setGameCapture(enabled: boolean): Promise<GameCaptureStatus>;
+  /** Native folder picker; resolves null if cancelled. */
+  pickFolder(current: string): Promise<string | null>;
+  getObsSetup(): Promise<ObsSetupStatus>;
+  /** Starts the OBS download if it isn't installed (or the last try failed); resolves when it ends. */
+  installObs(): Promise<ObsSetupStatus>;
+  /** Ends the welcome wizard and starts watching. */
+  finishSetup(): Promise<SettingsData>;
   onEvent(cb: (e: ServiceGuiEvent) => void): () => void;
 }

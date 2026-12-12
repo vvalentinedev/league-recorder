@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { OBSWebSocket } from 'obs-websocket-js';
 import { pickMonitor, type MonitorItem } from './monitor.js';
 import { withNotReadyRetry } from './client.js';
-import { obsExeIn, packageRoot } from '../app-paths.js';
+import { assetsDir, obsExeIn, packageRoot } from '../app-paths.js';
 import { endTask, runTask, type ElevatedTask } from './elevated.js';
 
 export const OBS_WS_TIMEOUT = 'OBS_WS_TIMEOUT';
@@ -118,8 +118,8 @@ async function ensureSeeded(
   profile: string,
   outDir: string,
 ): Promise<void> {
-  const srcScenes = join(root, 'assets/obs/scenes');
-  const srcProfiles = join(root, 'assets/obs/profiles');
+  const srcScenes = join(assetsDir(), 'obs', 'scenes');
+  const srcProfiles = join(assetsDir(), 'obs', 'profiles');
   const dstBase = join(home, 'config/obs-studio/basic');
   try {
     await mkdir(join(dstBase, 'scenes'), { recursive: true });

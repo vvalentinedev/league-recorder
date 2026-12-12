@@ -69,7 +69,20 @@ export function SettingsView({ api }: { api: RecorderApi }) {
       <GameCapture api={api} />
 
       <Section title="Recordings">
-        <Field label="Recordings folder">{text('outDir')}</Field>
+        <Field label="Recordings folder">
+          <div className="field-row">
+            {text('outDir')}
+            <button
+              className="btn"
+              onClick={(e) => {
+                e.preventDefault(); // inside a <label>: don't focus the input instead
+                void api.pickFolder(draft.outDir).then((dir) => dir && set('outDir', dir), () => undefined);
+              }}
+            >
+              Browse…
+            </button>
+          </div>
+        </Field>
         <div className="field-row">
           <Field label="Delete recordings after (hours)" hint="Counted from the end of the match.">
             {num('maxAgeHours', 1, 8760)}

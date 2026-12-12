@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { RecorderApi, ServiceState, SetupProgress, StorageInfo } from '../gui/protocol.js';
 import { formatBytes } from './format';
 import { bridge, errorMessage, useBackend } from './backend';
 import { LogView } from './views/LogView';
 import { Recordings } from './views/Recordings';
 import { SettingsView } from './views/SettingsView';
+import { Welcome } from './views/Welcome';
 
 type View = 'recordings' | 'settings' | 'log';
 
@@ -69,6 +70,14 @@ function Shell({ api }: { api: RecorderApi }) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [hideElevated, setHideElevated] = useState(false);
   const [hiddenDiskNote, setHiddenDiskNote] = useState<string | null>(null);
+  /** null until settings load; false shows the welcome wizard. */
+  const [setupDone, setSetupDone] = useState<boolean | null>(null);
+  useEffect(() => {
+    api
+      .getSettings()
+      .then((s) => setSetupDone(s.setupDone !== false))
+      .catch(() => setSetupDone(true)); // the dashboard shows the error
+  }, [api]);
   const disk = diskNote(backend.storage);
   const status = statusOf(state);
 
@@ -92,6 +101,9 @@ function Shell({ api }: { api: RecorderApi }) {
   ];
 
   const lastError = actionError ?? backend.bootError ?? state?.lastError?.split('\n')[0] ?? null;
+
+  if (setupDone === null) return <div className="app" />;
+  if (!setupDone) return <Welcome api={api} backend={backend} onDone={() => setSetupDone(true)} />;
 
   return (
     <div className="app">

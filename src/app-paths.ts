@@ -3,7 +3,7 @@
 // the `league-recorder --doctor` command uses this too.
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const APP_NAME = 'league-recorder';
@@ -21,6 +21,17 @@ export function packageRoot(): string {
     dir = parent;
   }
   throw new Error(`league-recorder: no package.json above ${fileURLToPath(import.meta.url)}`);
+}
+
+/**
+ * assets/ (OBS scenes and profile). In Setup.exe's build the package is an
+ * app.asar archive and assets/ is unpacked next to it, so OBS's files can be
+ * copied with plain fs calls.
+ */
+export function assetsDir(): string {
+  const root = packageRoot();
+  const unpacked = join(`${root}.unpacked`, 'assets');
+  return basename(root) === 'app.asar' && existsSync(unpacked) ? unpacked : join(root, 'assets');
 }
 
 /** Machine-local data: OBS binaries and logs (large; must not roam). */

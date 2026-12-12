@@ -1,0 +1,29 @@
+# Setup.exe for people without Node: `npm run dist` builds release/LeagueRecorderSetup.exe.
+# Run through scripts/build-installer.mjs, which stages the app in .stage/ (see there why).
+appId: league-recorder # = the app's AppUserModelID: shortcuts and notifications must agree
+productName: League Recorder
+copyright: Copyright © 2026 League Recorder contributors
+directories:
+  app: .stage
+  output: release
+  buildResources: installer
+npmRebuild: false # no native modules; .stage/node_modules is installed by the script
+asar: true
+asarUnpack:
+  - assets/** # OBS's scenes and profile are copied with plain fs calls (src/app-paths.ts)
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  # The download link /releases/latest/download/LeagueRecorderSetup.exe needs a fixed name.
+  artifactName: LeagueRecorderSetup.exe
+nsis:
+  oneClick: false # the assisted installer: Next, choose who and where, Install, Finish
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: League Recorder
+  runAfterFinish: true # opens the app, which starts its own welcome wizard
+  deleteAppDataOnUninstall: true # settings only: recordings stay where they are
+  include: installer/installer.nsh
+  uninstallDisplayName: League Recorder

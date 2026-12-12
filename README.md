@@ -4,24 +4,37 @@ Records your League of Legends matches automatically, with markers for kills, ob
 
 ## Install
 
-Needs Windows 10 (1803) or newer and [Node.js 22+](https://nodejs.org/).
+Needs Windows 10 (1803) or newer.
+
+1. Download **[LeagueRecorderSetup.exe](https://github.com/vvalentinedev/league-recorder/releases/latest/download/LeagueRecorderSetup.exe)** (always the latest release) and run it.
+2. If Windows says *"Windows protected your PC"*, click **More info → Run anyway**. The installer isn't code-signed yet, so Windows doesn't recognize it.
+3. Click through the installer. It asks who to install for and where (the defaults are fine), and adds League Recorder to the Start menu and the desktop.
+4. When it finishes, League Recorder opens a short welcome wizard: where to save recordings and how long to keep them, game capture, and starting with Windows.
+
+Meanwhile the app downloads OBS Studio 31.1.2 (about 180 MB, checked against the release's SHA-256) into `%LOCALAPPDATA%\league-recorder\obs`. After that, play a match: it's recorded automatically.
+
+- **Recordings** go to `Videos\League Recorder` (change it in the wizard or Settings). Recordings you don't keep are deleted 48 hours after the match, or sooner once they pass 50 GB, oldest first. Click the bookmark to keep one.
+- **Tray:** closing the window keeps the app running in the tray. Use the tray icon to reopen or quit it. **Launch at login** starts it in the tray (on by default; change it in the wizard or Settings).
+- **Game capture:** Capturing League directly needs OBS to run as admin; without it OBS records the window or the screen, which can come out black. Turn it on in the welcome wizard or **Settings → Game capture**: Windows asks for admin rights once, OBS is copied to `C:\Program Files\League Recorder OBS` (only admins can change it) and a scheduled task, *League Recorder OBS*, runs it as admin from then on. The app itself never runs as admin. (Older versions used `C:\Program Files\League Recorder`; Settings then offers **Update OBS**, which moves it.)
+- **Problems?** Logs are in `%LOCALAPPDATA%\league-recorder\logs` (tray menu → **Open logs folder**). With npm, `league-recorder --doctor` checks the install and lists where files are kept.
+- **Update:** download and run the latest LeagueRecorderSetup.exe; your settings stay.
+- **Uninstall:** *Settings → Apps → Installed apps → League Recorder → Uninstall*. This removes the app, its OBS, logs, settings and Launch at login. If game capture is on, Windows asks for admin rights once more to remove the scheduled task and the Program Files copy. Your recordings stay where they are.
+
+### Install with npm (alternative)
+
+For people who already use [Node.js 22+](https://nodejs.org/):
 
 ```powershell
 npm install -g https://github.com/vvalentinedev/league-recorder/releases/latest/download/league-recorder.tgz
 league-recorder
 ```
 
-(The link always installs the latest release. Installing straight from the repository, `npm install -g github:...`, does not work: npm's global install of a git package that needs building links to a temporary folder that it then deletes.)
+(The link always installs the latest release. Installing straight from the repository, `npm install -g github:...`, does not work: npm's global install of a git package that needs building links to a temporary folder that it then deletes.) The first run adds **League Recorder** to the Start menu. `league-recorder --help` lists the other options (`--background` starts in the tray only).
 
-The first time it starts watching, the app downloads OBS Studio 31.1.2 (about 180 MB, checked against the release's SHA-256) into `%LOCALAPPDATA%\league-recorder\obs`. After that, play a match: it's recorded automatically.
+Use either npm or Setup.exe, not both: they share settings and the same Launch at login entry. To switch to Setup.exe, run `npm uninstall -g league-recorder`, delete the Start menu shortcut, then run the installer.
 
-- **Recordings** go to `Videos\League Recorder` (change it in Settings). Recordings you don't keep are deleted 48 hours after the match, or sooner once they pass 50 GB, oldest first. Click the bookmark to keep one.
-- **Tray:** closing the window keeps the app running in the tray. Use the tray icon to reopen or quit it. The first run adds **League Recorder** to the Start menu and turns on **Launch at login** (it starts in the tray; turn it off in Settings).
-- **Game capture:** Capturing League directly needs OBS to run as admin; without it OBS records the window or the screen, which can come out black. Turn on **Settings → Game capture**: Windows asks for admin rights once, OBS is copied to `C:\Program Files\League Recorder` (only admins can change it) and a scheduled task, *League Recorder OBS*, runs it as admin from then on. The app itself never runs as admin.
-- **Problems?** Run `league-recorder --doctor`, which checks the install and lists where files are kept. Logs are in `%LOCALAPPDATA%\league-recorder\logs`.
-- **Update:** run the same `npm install -g` command again. **Uninstall:** in Settings, first turn off game capture (that removes the task and the Program Files copy; it needs admin, so `npm uninstall` can't do it) and Launch at login. Then `npm uninstall -g league-recorder`, and delete the Start menu shortcut, `%LOCALAPPDATA%\league-recorder` and `%APPDATA%\league-recorder` (your recordings stay where they are).
-
-`league-recorder --help` lists the other options (`--background` starts in the tray only).
+- **Update:** run the same `npm install -g` command again.
+- **Uninstall:** in Settings, first turn off game capture (that removes the task and the Program Files copy; it needs admin, so `npm uninstall` can't do it) and Launch at login. Then `npm uninstall -g league-recorder`, and delete the Start menu shortcut, `%LOCALAPPDATA%\league-recorder` and `%APPDATA%\league-recorder` (your recordings stay where they are).
 
 ## Development
 
@@ -122,7 +135,16 @@ npm run lint
 npm test           # vitest unit tests
 npm run check      # all three
 npm run build
+npm run dist       # Windows: release/LeagueRecorderSetup.exe (electron-builder + NSIS)
 ```
+
+`npm run dist` stages the app in `.stage/` without electron (electron-builder refuses it as a dependency, and the npm package needs it there), then packages it with `electron-builder.yml`. `installer/installer.nsh` adds the uninstall clean-up. ### Releasing
+
+1. Bump `version` in `package.json`, commit and push.
+2. On GitHub, create a release with the tag `v<version>` (for example `v0.2.0`) and publish it.
+3. The **Release** workflow (`.github/workflows/release.yml`) builds on a Windows runner, runs `npm run check`, and attaches `LeagueRecorderSetup.exe`, `league-recorder.tgz` and `league-recorder-<version>.tgz` to the release in about 10 minutes. The README's download links expect those exact names.
+
+The workflow stops if the tag doesn't match `package.json`. To rebuild an existing release's files, run the workflow by hand from the Actions tab and give it the tag. It doesn't run on ordinary pushes.
 
 ### 8. Desktop GUI (Electron, background-first)
 

@@ -15,17 +15,18 @@ import {
 import { GB, planCleanup, type StoragePolicy } from '../core/media/storage.js';
 import type { DiskSpaceReader } from '../core/media/housekeeping.js';
 import { Housekeeper, gb } from './housekeeper.js';
-import type { GameCaptureStatus, LibraryChange, SetupProgress } from './protocol.js';
+import type { GameCaptureStatus, LibraryChange, ObsSetupStatus, SetupProgress } from './protocol.js';
 import { BackendService, type ServiceGuiEvent } from './service.js';
 import { defaultGuiSettings, loadGuiSettings, saveGuiSettings, type GuiSettings } from './settings.js';
-import { logsDir, obsDir } from '../app-paths.js';
+import { logsDir, obsDir, userDataDir } from '../app-paths.js';
 import { OBS_VERSION, installObs, isObsInstalled } from '../obs/install.js';
 import { defaultPassword, pickPort, prepareObsHome, vendorObsDir } from '../obs/manager.js';
 import {
   disableScript,
   elevatedObsDir,
-  elevatedObsVersion,
+  elevatedRootOf,
   enableScript,
+  isTaskOutdated,
   readUsableTask,
   runElevated,
 } from '../obs/elevated.js';
@@ -36,6 +37,8 @@ import { handleMediaProtocol, registerMediaScheme } from './media-protocol.js';
 /** Windows ties notifications to this id; the Start menu shortcut carries the same one. */
 const APP_USER_MODEL_ID = 'league-recorder';
 
+// Setup.exe's build is named "League Recorder"; keep settings where the npm install has them.
+app.setPath('userData', userDataDir());
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
 else startFileLog(logsDir());
@@ -165,10 +168,10 @@ function startMenuShortcutPath(): string {
 /**
  * npm installs only a terminal command: the shortcut lets people find the app
  * in the Start menu. Created on first run; afterwards only kept pointing at
- * this install (so deleting it sticks).
+ * this install (so deleting it sticks). Setup.exe makes its own.
  */
 function syncStartMenuShortcut(create: boolean): void {
-  if (process.platform !== 'win32') return;
+  if (process.platform !== 'win32' || app.isPackaged) return;
   const file = startMenuShortcutPath();
   const exists = existsSync(file);
   if (!exists && !create) return;
@@ -285,8 +288,11 @@ async function startWatching(manual = false): Promise<void> {
   updateTray();
 }
 
+let lastSetup: SetupProgress | null = null;
+
 /** Goes to the window only: progress ticks would flood the log buffer. */
 function sendSetup(data: SetupProgress): void {
+  lastSetup = data;
   win?.webContents.send('recorder:event', {
     kind: 'setup',
     message: `OBS setup: ${data.phase}`,
@@ -323,6 +329,21 @@ function ensureObs(force = false): Promise<void> {
   return obsInstall;
 }
 
+function obsSetupStatus(): ObsSetupStatus {
+  return { installed: isObsInstalled(obsDir()), progress: lastSetup };
+}
+
+/** The welcome wizard is done: from now on the app watches on its own. */
+async function finishSetup(): Promise<GuiSettings> {
+  if (!settings) throw new Error('settings not loaded yet');
+  if (!settings.setupDone) {
+    settings = { ...settings, setupDone: true };
+    await saveGuiSettings(settingsPath(), settings);
+  }
+  void startWatching(true);
+  return settings;
+}
+
 async function stopWatching(): Promise<void> {
   await service.stop();
   updateTray();
@@ -337,8 +358,8 @@ async function gameCaptureStatus(): Promise<GameCaptureStatus> {
   return {
     supported,
     enabled: task !== null,
-    outdated: task !== null && elevatedObsVersion() !== OBS_VERSION,
-    obsDir: elevatedObsDir(),
+    outdated: task !== null && isTaskOutdated(task, OBS_VERSION),
+    obsDir: task ? join(elevatedRootOf(task.exe), 'obs') : elevatedObsDir(),
   };
 }
 
@@ -547,6 +568,22 @@ function setupIpc(): void {
   ipcMain.handle('capture:status', () => gameCaptureStatus());
   ipcMain.handle('capture:set', (_e, enabled: unknown) => setGameCapture(keptArg.parse(enabled)));
   ipcMain.handle('library:storage', () => housekeeper.latest() ?? housekeeper.check());
+  ipcMain.handle('dialog:pickFolder', async (e, current: unknown) => {
+    const parent = BrowserWindow.fromWebContents(e.sender);
+    const options: Electron.OpenDialogOptions = {
+      title: 'Choose where to save recordings',
+      defaultPath: typeof current === 'string' && isAbsolute(current) ? current : resolveOutDir(),
+      properties: ['openDirectory', 'createDirectory'],
+    };
+    const r = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
+    return r.canceled ? null : (r.filePaths[0] ?? null);
+  });
+  ipcMain.handle('setup:obs', () => obsSetupStatus());
+  ipcMain.handle('setup:installObs', async () => {
+    await ensureObs().catch(() => undefined); // the error is in lastSetup
+    return obsSetupStatus();
+  });
+  ipcMain.handle('setup:finish', () => finishSetup());
   ipcMain.handle('folder:openRecordings', async () => {
     const dir = resolveOutDir();
     await mkdir(dir, { recursive: true });
@@ -578,6 +615,8 @@ async function boot(): Promise<void> {
     defaultGuiSettings({ outDir: join(app.getPath('videos'), 'League Recorder') }),
   );
   if (!isAbsolute(settings.outDir)) settings.outDir = resolve(findAppRoot(), settings.outDir);
+  // First run: the welcome wizard opens, and watching waits until it's finished.
+  if (firstRun) settings.setupDone = false;
   if (firstRun) await saveGuiSettings(settingsPath(), settings).catch(() => undefined);
   await applyLoginItem();
   syncStartMenuShortcut(firstRun);
@@ -596,9 +635,14 @@ async function boot(): Promise<void> {
   housekeeper.start();
 
   // Open the window first: starting to watch can take a while (first run downloads OBS).
-  if (!isBackground() || wantsGui()) await showWindow();
+  // The welcome wizard shows even when started in the background, or it would never be seen.
+  if (!isBackground() || wantsGui() || !settings.setupDone) await showWindow();
 
-  if (settings.autoStartWatching) void startWatching();
+  if (!settings.setupDone) {
+    // Download OBS while the wizard is open; it reports progress there.
+    void ensureObs().catch(() => undefined);
+    updateTray();
+  } else if (settings.autoStartWatching) void startWatching();
   else updateTray();
 
   app.on('activate', () => void showWindow());

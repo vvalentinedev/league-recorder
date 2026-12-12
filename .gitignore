@@ -6,3 +6,5 @@ recordings/
 vendor/
 !vendor/.gitkeep
 *.pdb
+.stage/
+release/

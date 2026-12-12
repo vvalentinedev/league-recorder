@@ -32,6 +32,7 @@
     "test:watch": "vitest",
     "check": "npm run typecheck && npm run lint && npm run test",
     "prepare": "npm run build",
+    "dist": "node scripts/build-installer.mjs",
     "start": "electron ."
   },
   "dependencies": {
@@ -45,6 +46,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "electron-builder": "^26.18.0",
     "eslint": "^10.16.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.15.0",

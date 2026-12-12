@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { enableScript, parseTaskXml, psQuote, taskArguments, TASK_NAME } from '../../src/obs/elevated.js';
+import {
+  disableScript,
+  elevatedRoot,
+  elevatedRootOf,
+  enableScript,
+  isTaskOutdated,
+  legacyElevatedRoot,
+  parseTaskXml,
+  psQuote,
+  taskArguments,
+  TASK_NAME,
+} from '../../src/obs/elevated.js';
+import { join } from 'node:path';
 
 const args = {
   port: 4466,
@@ -38,6 +50,35 @@ describe('game capture task', () => {
 
   it('quotes names in the OBS command line', () => {
     expect(taskArguments({ ...args, scene: 'My "Scene"' })).toContain('--scene "My Scene"');
+  });
+});
+
+describe('game capture folder', () => {
+  it('is not the folder Setup.exe installs the app into for all users', () => {
+    expect(elevatedRoot()).not.toBe(legacyElevatedRoot());
+    expect(elevatedRoot().endsWith('League Recorder OBS')).toBe(true);
+  });
+
+  it('finds the folder from the task exe', () => {
+    const root = elevatedRoot();
+    expect(elevatedRootOf(join(root, 'obs', 'bin', '64bit', 'obs64.exe'))).toBe(root);
+  });
+
+  it('calls a task in the old folder outdated, so turning it on again moves it', () => {
+    const exe = join(legacyElevatedRoot(), 'obs', 'bin', '64bit', 'obs64.exe');
+    expect(isTaskOutdated({ exe, port: 4466, password: 'x' }, '31.1.2')).toBe(true);
+  });
+
+  it('removes only the OBS copy from the old folder, never the whole folder', () => {
+    const legacy = psQuote(legacyElevatedRoot());
+    const resultFile = 'C:\\r.txt';
+    const enable = enableScript({ ...args, source: 'C:\\s', user: 'PC\\u', version: '1', resultFile });
+    for (const script of [disableScript(resultFile), enable]) {
+      expect(script).toContain(psQuote(join(legacyElevatedRoot(), 'obs')));
+      expect(script).not.toContain(`Remove-Item -Recurse -Force ${legacy}`);
+      // The old folder itself goes only when it is empty.
+      expect(script).toContain(`-not (Get-ChildItem -Force ${legacy})`);
+    }
   });
 });
 

@@ -9,7 +9,7 @@
 // running as this user; that is what lets the app connect.
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { obsExeIn } from '../app-paths.js';
 
@@ -33,10 +33,22 @@ export interface TaskArgs {
   scene: string;
 }
 
-/** Program Files\League Recorder: only admins can change it. */
+function programFiles(): string {
+  return process.env.ProgramW6432 ?? process.env.ProgramFiles ?? 'C:\\Program Files';
+}
+
+/**
+ * Program Files\League Recorder OBS: only admins can change it. Not
+ * "League Recorder": Setup.exe installs the app there when it's installed for
+ * all users, and turning game capture off deletes this folder.
+ */
 export function elevatedRoot(): string {
-  const base = process.env.ProgramW6432 ?? process.env.ProgramFiles ?? 'C:\\Program Files';
-  return join(base, 'League Recorder');
+  return join(programFiles(), 'League Recorder OBS');
+}
+
+/** Where game capture kept OBS before Setup.exe existed (obs\ and VERSION). */
+export function legacyElevatedRoot(): string {
+  return join(programFiles(), 'League Recorder');
 }
 
 export function elevatedObsDir(): string {
@@ -44,12 +56,38 @@ export function elevatedObsDir(): string {
 }
 
 /** The OBS version copied by the last setup, or null if none. */
-export function elevatedObsVersion(): string | null {
+export function elevatedObsVersion(root = elevatedRoot()): string | null {
   try {
-    return readFileSync(join(elevatedRoot(), 'VERSION'), 'utf8').trim() || null;
+    return readFileSync(join(root, 'VERSION'), 'utf8').trim() || null;
   } catch {
     return null;
   }
+}
+
+/** The folder holding obs\ and VERSION, from the task's exe (<root>\obs\bin\64bit\obs64.exe). */
+export function elevatedRootOf(exe: string): string {
+  return dirname(dirname(dirname(dirname(exe))));
+}
+
+/**
+ * Set up with an OBS other than `version`, or in the old folder: turning it on
+ * again updates it.
+ */
+export function isTaskOutdated(task: ElevatedTask, version: string): boolean {
+  const root = elevatedRootOf(task.exe);
+  return root.toLowerCase() !== elevatedRoot().toLowerCase() || elevatedObsVersion(root) !== version;
+}
+
+/**
+ * Removes the OBS copy from the old folder. The folder itself goes only if
+ * nothing else is left in it: the app may be installed there now.
+ */
+function removeLegacyCopy(): string {
+  const legacy = legacyElevatedRoot();
+  return `
+  if (Test-Path ${psQuote(join(legacy, 'obs'))}) { Remove-Item -Recurse -Force ${psQuote(join(legacy, 'obs'))} }
+  Remove-Item -Force ${psQuote(join(legacy, 'VERSION'))} -ErrorAction SilentlyContinue
+  if ((Test-Path ${psQuote(legacy)}) -and -not (Get-ChildItem -Force ${psQuote(legacy)})) { Remove-Item -Force ${psQuote(legacy)} }`;
 }
 
 /** OBS command line for the task (fixed at setup: the task can't take arguments per run). */
@@ -148,7 +186,7 @@ try {
   $action = New-ScheduledTaskAction -Execute ${psQuote(exe)} -Argument ${psQuote(taskArguments(o))} -WorkingDirectory ${psQuote(join(dst, 'bin', '64bit'))}
   $principal = New-ScheduledTaskPrincipal -UserId ${psQuote(o.user)} -LogonType Interactive -RunLevel Highest
   $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Priority 4
-  Register-ScheduledTask -TaskName ${psQuote(TASK_NAME)} -Description 'Runs OBS as admin for League Recorder game capture. Turn it off in League Recorder settings.' -Action $action -Principal $principal -Settings $settings -Force | Out-Null
+  Register-ScheduledTask -TaskName ${psQuote(TASK_NAME)} -Description 'Runs OBS as admin for League Recorder game capture. Turn it off in League Recorder settings.' -Action $action -Principal $principal -Settings $settings -Force | Out-Null${removeLegacyCopy()}
   'ok' | Out-File -Encoding utf8 ${psQuote(o.resultFile)}
   exit 0
 } catch {
@@ -164,7 +202,7 @@ try {
   Stop-ScheduledTask -TaskName ${psQuote(TASK_NAME)} -ErrorAction SilentlyContinue
   Unregister-ScheduledTask -TaskName ${psQuote(TASK_NAME)} -Confirm:$false -ErrorAction SilentlyContinue
   Start-Sleep -Seconds 1
-  if (Test-Path ${psQuote(elevatedRoot())}) { Remove-Item -Recurse -Force ${psQuote(elevatedRoot())} }
+  if (Test-Path ${psQuote(elevatedRoot())}) { Remove-Item -Recurse -Force ${psQuote(elevatedRoot())} }${removeLegacyCopy()}
   'ok' | Out-File -Encoding utf8 ${psQuote(resultFile)}
   exit 0
 } catch {

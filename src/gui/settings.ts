@@ -56,6 +56,8 @@ function sanitize(raw: Partial<GuiSettings>, d: GuiSettings = defaultGuiSettings
     maxAgeHours: clampInt(num(raw.maxAgeHours, d.maxAgeHours), 1, MAX_AGE_HOURS),
     maxStorageGb: clampInt(num(raw.maxStorageGb, d.maxStorageGb), 1, MAX_STORAGE_GB),
     trayHintShown: Boolean(raw.trayHintShown),
+    // Settings saved before the wizard existed: that install is already set up.
+    setupDone: raw.setupDone === undefined ? true : Boolean(raw.setupDone),
   };
 }
 
