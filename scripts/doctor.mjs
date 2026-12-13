@@ -47,6 +47,12 @@ if (!existsSync(join(root, 'dist/src/app-paths.js'))) {
   process.exit(1);
 }
 const paths = await import(pathToFileURL(join(root, 'dist/src/app-paths.js')).href);
+info(
+  'Profile',
+  paths.APP.dev
+    ? `dev build: its files are kept apart from an installed copy (${paths.PROFILE_ENV}=installed to check that one instead)`
+    : 'installed app',
+);
 
 const obsExe = paths.obsExeIn(paths.obsDir());
 if (existsSync(obsExe)) report(true, 'OBS', obsExe);
@@ -57,7 +63,16 @@ if (isWin) {
   const task = await elevated.readElevatedTask();
   if (!task) info('Game capture', 'off (turn it on in Settings so OBS can capture the game)');
   else if (!existsSync(task.exe)) report(false, 'Game capture', `task set up but ${task.exe} is missing`, 'turn game capture off and on again in Settings');
-  else info('Game capture', `on: OBS ${elevated.elevatedObsVersion() ?? '?'} runs as admin from ${elevated.elevatedObsDir()}`);
+  else {
+    // The task's own folder: one set up before game capture moved still runs from the old one.
+    const { obsDir, version } = elevated.taskInstall(task);
+    info('Game capture', `on: OBS ${version ?? '(version unknown)'} runs as admin from ${obsDir}`);
+    const { OBS_VERSION } = await import(pathToFileURL(join(root, 'dist/src/obs/install.js')).href);
+    if (elevated.isTaskOutdated(task, OBS_VERSION)) {
+      const why = version === OBS_VERSION ? `it is in the old folder, not ${elevated.elevatedObsDir()}` : `this app uses OBS ${OBS_VERSION}`;
+      info('Game capture', `out of date (${why}): it still works; click Update OBS in Settings > Game capture to move it`);
+    }
+  }
 }
 
 const settingsFile = join(paths.userDataDir(), 'settings.json');
@@ -69,7 +84,7 @@ try {
   info('Settings', `${settingsFile} (not created yet: defaults apply)`);
 }
 
-const rawOut = typeof settings.outDir === 'string' ? settings.outDir : join(homedir(), 'Videos', 'League Recorder');
+const rawOut = typeof settings.outDir === 'string' ? settings.outDir : join(homedir(), 'Videos', paths.APP.displayName);
 const outDir = isAbsolute(rawOut) ? rawOut : resolve(root, rawOut);
 info('Recordings', outDir);
 info('Limits', `delete after ${settings.maxAgeHours ?? 48} h, at most ${settings.maxStorageGb ?? 50} GB`);
@@ -85,7 +100,9 @@ try {
 
 info('Logs', paths.logsDir());
 
-if (isWin) {
+if (isWin && paths.APP.dev) {
+  info('Launch at login', 'not used by dev builds');
+} else if (isWin) {
   try {
     const out = execFileSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', '/v', 'League Recorder'], {
       encoding: 'utf8',

@@ -40,6 +40,24 @@ Use either npm or Setup.exe, not both: they share settings and the same Launch a
 
 ## Development
 
+### Your checkout and an installed copy stay apart
+
+You can keep the installed app running while you work on this one: a source checkout (recognised by `tsconfig.json`, which neither the npm package nor Setup.exe contains) runs as a **dev build**, with its own:
+
+| | Installed app | Dev build |
+|---|---|---|
+| Settings | `%APPDATA%\league-recorder` | `%APPDATA%\league-recorder-dev` |
+| OBS, its scenes and profile, logs | `%LOCALAPPDATA%\league-recorder` | `%LOCALAPPDATA%\league-recorder-dev` |
+| Game capture task and folder | `League Recorder OBS` | `League Recorder OBS (dev)` |
+| Recordings (default) | `Videos\League Recorder` | `Videos\League Recorder (dev)` |
+| Single-instance lock, notifications id | `league-recorder` | `league-recorder-dev` |
+
+A dev build never writes the Start menu shortcut or the launch-at-login entry, and its window and tray say "(dev)". The first dev run shows the welcome wizard and sets up its own OBS. `npm run gui:doctor` prints which profile it sees. `LEAGUE_RECORDER_PROFILE=dev` or `=installed` overrides the detection (the tests run as `installed`, to test what ships).
+
+Both copies still watch the same League client: if both are watching during a real match, both record it. Test with the mock match below, or stop watching in one of them.
+
+The CLI (`npm run poc`) never touches the installed app: it uses `vendor/obs-portable` and `./recordings`.
+
 ### 1. Prereqs
 
 - Node 22+
@@ -53,7 +71,7 @@ npm install         # also builds (the prepare script)
 npm run fetch:obs   # Windows: downloads portable OBS 31.1.2 into vendor/obs-portable for the CLI
 ```
 
-The GUI keeps its own OBS in `%LOCALAPPDATA%\league-recorder\obs`; in a checkout with `vendor/obs-portable` it copies that instead of downloading.
+The GUI keeps its own OBS in `%LOCALAPPDATA%\league-recorder-dev\obs` (a dev build, see above); in a checkout with `vendor/obs-portable` it copies that instead of downloading.
 
 ### 3. Test WITHOUT LoL or OBS (mock match, recommended first)
 
@@ -157,7 +175,7 @@ npm run gui:dev   # build + open dashboard (dev)
 npm run gui:bg    # build + run tray-only (background mode)
 ```
 
-Behavior: single instance (second launch focuses dashboard), closing the window hides to tray, `Launch at login` setting registers `electron.exe <app folder> --background` under `HKCU\...\Run`, never elevated itself: game capture runs only OBS as admin through the scheduled task (`src/obs/elevated.ts`). Settings persist to `%APPDATA%\league-recorder\settings.json`; the main-process log goes to `%LOCALAPPDATA%\league-recorder\logs\main.log`.
+Behavior: single instance (second launch focuses dashboard), closing the window hides to tray, `Launch at login` setting registers `electron.exe <app folder> --background` under `HKCU\...\Run`, never elevated itself: game capture runs only OBS as admin through the scheduled task (`src/obs/elevated.ts`). Settings persist to `%APPDATA%\league-recorder\settings.json`; the main-process log goes to `%LOCALAPPDATA%\league-recorder\logs\main.log` (a dev build: `league-recorder-dev`, see above).
 
 **Publishing a release** (what testers install): `npm pack` builds the app and writes `league-recorder-<version>.tgz` (about 150 kB: only the built app, assets and the doctor). Bump `version` in `package.json`, then attach the file to a GitHub release twice: as is, and copied to `league-recorder.tgz`, the name the install link (`releases/latest/download/league-recorder.tgz`) asks for. For example:
 
@@ -169,7 +187,7 @@ gh release create v0.2.0 league-recorder-0.2.0.tgz league-recorder.tgz --title v
 
 The link follows GitHub's *latest* release, so mark test builds as pre-releases (`--prerelease`) to keep them off it.
 
-To try the packaged install without touching your global npm: `npm pack`, then `npm install -g --prefix <some folder> <the .tgz>` and run `<some folder>\league-recorder.cmd`.
+To try the packaged install without touching your global npm: `npm pack`, then `npm install -g --prefix <some folder> <the .tgz>` and run `<some folder>\league-recorder.cmd`. That copy runs as the installed app and shares its files with any installed copy: quit that one first, or set `LEAGUE_RECORDER_PROFILE=dev`.
 
 The window is a React app (`src/renderer/`, built by Vite into `dist/renderer/`):
 

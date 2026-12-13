@@ -18,26 +18,27 @@ import { Housekeeper, gb } from './housekeeper.js';
 import type { GameCaptureStatus, LibraryChange, ObsSetupStatus, SetupProgress } from './protocol.js';
 import { BackendService, type ServiceGuiEvent } from './service.js';
 import { defaultGuiSettings, loadGuiSettings, saveGuiSettings, type GuiSettings } from './settings.js';
-import { logsDir, obsDir, userDataDir } from '../app-paths.js';
+import { APP, localDataDir, logsDir, obsDir, PROFILE_ENV, userDataDir } from '../app-paths.js';
 import { OBS_VERSION, installObs, isObsInstalled } from '../obs/install.js';
 import { defaultPassword, pickPort, prepareObsHome, vendorObsDir } from '../obs/manager.js';
 import {
   disableScript,
   elevatedObsDir,
-  elevatedRootOf,
   enableScript,
   isTaskOutdated,
   readUsableTask,
   runElevated,
+  taskInstall,
 } from '../obs/elevated.js';
 import { startFileLog } from './file-log.js';
 import { mergeRendererSettings } from './ipc-validate.js';
 import { handleMediaProtocol, registerMediaScheme } from './media-protocol.js';
 
 /** Windows ties notifications to this id; the Start menu shortcut carries the same one. */
-const APP_USER_MODEL_ID = 'league-recorder';
+const APP_USER_MODEL_ID = APP.id;
 
 // Setup.exe's build is named "League Recorder"; keep settings where the npm install has them.
+// A dev build gets its own folder, so it also gets its own single-instance lock (see app-paths.ts).
 app.setPath('userData', userDataDir());
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
@@ -116,7 +117,7 @@ async function createWindow(): Promise<BrowserWindow> {
     height: 800,
     minWidth: 900,
     minHeight: 560,
-    title: 'League Recorder',
+    title: APP.displayName,
     backgroundColor: '#16181c',
     autoHideMenuBar: true,
     show: false,
@@ -130,9 +131,11 @@ async function createWindow(): Promise<BrowserWindow> {
   // The dashboard is a single local page: never navigate away or open new windows.
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
+  // Keep "(dev)" in the title bar: the page's own <title> would replace it.
+  if (APP.dev) win.on('page-title-updated', (e) => e.preventDefault());
   const html = resolveResource('index.html');
   if (html) await win.loadFile(html);
-  else await win.loadURL(`data:text/html,<h1>League Recorder</h1><p>renderer not built: run npm run build</p>`);
+  else await win.loadURL(`data:text/html,<h1>${APP.displayName}</h1><p>renderer not built: run npm run build</p>`);
   win.once('ready-to-show', () => win?.show());
   if (process.argv.includes('--devtools')) {
     win.webContents.openDevTools({ mode: 'detach' });
@@ -156,7 +159,7 @@ async function showTrayHintOnce(): Promise<void> {
   settings = { ...settings, trayHintShown: true };
   await saveGuiSettings(settingsPath(), settings).catch(() => undefined);
   notify(
-    'League Recorder is still running',
+    `${APP.displayName} is still running`,
     'It keeps recording your matches from the tray. Click the tray icon to open it, or right-click it to quit.',
   );
 }
@@ -171,7 +174,8 @@ function startMenuShortcutPath(): string {
  * this install (so deleting it sticks). Setup.exe makes its own.
  */
 function syncStartMenuShortcut(create: boolean): void {
-  if (process.platform !== 'win32' || app.isPackaged) return;
+  // A dev build would repoint the installed app's shortcut at the checkout.
+  if (process.platform !== 'win32' || app.isPackaged || APP.dev) return;
   const file = startMenuShortcutPath();
   const exists = existsSync(file);
   if (!exists && !create) return;
@@ -198,7 +202,7 @@ function trayLabel(): string {
 
 function updateTray(): void {
   if (!tray) return;
-  tray.setToolTip(`League Recorder — ${trayLabel()}`);
+  tray.setToolTip(`${APP.displayName} — ${trayLabel()}`);
   tray.setContextMenu(buildMenu());
 }
 
@@ -221,9 +225,10 @@ function buildMenu(): Menu {
     { label: 'Open logs folder', click: () => void shell.openPath(logsDir()) },
     { type: 'separator' },
     {
-      label: 'Launch at login',
+      label: APP.dev ? 'Launch at login (off in dev builds)' : 'Launch at login',
       type: 'checkbox',
-      checked: settings?.launchAtLogin ?? false,
+      enabled: !APP.dev,
+      checked: !APP.dev && (settings?.launchAtLogin ?? false),
       click: (item) => void setLaunchAtLogin(item.checked),
     },
     { type: 'separator' },
@@ -235,7 +240,9 @@ function buildMenu(): Menu {
 }
 
 async function applyLoginItem(): Promise<void> {
-  if (!settings) return;
+  // The login entry is named "League Recorder" whichever build writes it: a dev
+  // build would replace (or delete) the installed app's.
+  if (!settings || APP.dev) return;
   try {
     app.setLoginItemSettings({
       openAtLogin: settings.launchAtLogin,
@@ -280,7 +287,7 @@ async function startWatching(manual = false): Promise<void> {
     if (manual) {
       await dialog.showMessageBox({
         type: 'error',
-        title: 'League Recorder — failed to start',
+        title: `${APP.displayName} — failed to start`,
         message: (err as Error).message,
       });
     }
@@ -359,7 +366,7 @@ async function gameCaptureStatus(): Promise<GameCaptureStatus> {
     supported,
     enabled: task !== null,
     outdated: task !== null && isTaskOutdated(task, OBS_VERSION),
-    obsDir: task ? join(elevatedRootOf(task.exe), 'obs') : elevatedObsDir(),
+    obsDir: task ? taskInstall(task).obsDir : elevatedObsDir(),
   };
 }
 
@@ -600,7 +607,7 @@ async function trayIcon(): Promise<Electron.NativeImage> {
 
 async function setupTray(): Promise<void> {
   tray = new Tray(await trayIcon());
-  tray.setToolTip('League Recorder');
+  tray.setToolTip(APP.displayName);
   tray.setContextMenu(buildMenu());
   tray.on('click', () => void showWindow());
   tray.on('double-click', () => void showWindow());
@@ -609,10 +616,16 @@ async function setupTray(): Promise<void> {
 async function boot(): Promise<void> {
   await app.whenReady();
   if (process.platform === 'win32') app.setAppUserModelId(APP_USER_MODEL_ID);
+  if (APP.dev) {
+    console.log(
+      `[gui] dev build: own settings (${userDataDir()}), OBS and logs (${localDataDir()}), ` +
+        `no Start menu shortcut or launch at login. Set ${PROFILE_ENV}=installed to run as the installed app.`,
+    );
+  }
   const firstRun = !existsSync(settingsPath());
   settings = await loadGuiSettings(
     settingsPath(),
-    defaultGuiSettings({ outDir: join(app.getPath('videos'), 'League Recorder') }),
+    defaultGuiSettings({ outDir: join(app.getPath('videos'), APP.displayName) }),
   );
   if (!isAbsolute(settings.outDir)) settings.outDir = resolve(findAppRoot(), settings.outDir);
   // First run: the welcome wizard opens, and watching waits until it's finished.

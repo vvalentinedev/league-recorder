@@ -11,11 +11,12 @@ import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
-import { obsExeIn } from '../app-paths.js';
+import { APP, obsExeIn } from '../app-paths.js';
 
 const run = promisify(execFile);
 
-export const TASK_NAME = 'League Recorder OBS';
+/** A dev build registers its own task, so it never rewrites the installed app's. */
+export const TASK_NAME = APP.elevatedName;
 /** Windows' "the operation was canceled by the user" (UAC declined). */
 export const UAC_CANCELLED = 1223;
 
@@ -38,12 +39,12 @@ function programFiles(): string {
 }
 
 /**
- * Program Files\League Recorder OBS: only admins can change it. Not
- * "League Recorder": Setup.exe installs the app there when it's installed for
- * all users, and turning game capture off deletes this folder.
+ * Program Files\League Recorder OBS (a dev build: "... (dev)"): only admins can
+ * change it. Not "League Recorder": Setup.exe installs the app there when it's
+ * installed for all users, and turning game capture off deletes this folder.
  */
 export function elevatedRoot(): string {
-  return join(programFiles(), 'League Recorder OBS');
+  return join(programFiles(), APP.elevatedName);
 }
 
 /** Where game capture kept OBS before Setup.exe existed (obs\ and VERSION). */
@@ -70,6 +71,16 @@ export function elevatedRootOf(exe: string): string {
 }
 
 /**
+ * Where the registered task's OBS really is and which version it is. Not
+ * elevatedObsDir(): a task set up before the folder moved still runs from the
+ * old one until game capture is turned on again.
+ */
+export function taskInstall(task: ElevatedTask): { obsDir: string; version: string | null } {
+  const root = elevatedRootOf(task.exe);
+  return { obsDir: join(root, 'obs'), version: elevatedObsVersion(root) };
+}
+
+/**
  * Set up with an OBS other than `version`, or in the old folder: turning it on
  * again updates it.
  */
@@ -80,9 +91,11 @@ export function isTaskOutdated(task: ElevatedTask, version: string): boolean {
 
 /**
  * Removes the OBS copy from the old folder. The folder itself goes only if
- * nothing else is left in it: the app may be installed there now.
+ * nothing else is left in it: the app may be installed there now. A dev build
+ * leaves it: that cleanup belongs to the installed app.
  */
 function removeLegacyCopy(): string {
+  if (APP.dev) return '';
   const legacy = legacyElevatedRoot();
   return `
   if (Test-Path ${psQuote(join(legacy, 'obs'))}) { Remove-Item -Recurse -Force ${psQuote(join(legacy, 'obs'))} }
@@ -186,7 +199,7 @@ try {
   $action = New-ScheduledTaskAction -Execute ${psQuote(exe)} -Argument ${psQuote(taskArguments(o))} -WorkingDirectory ${psQuote(join(dst, 'bin', '64bit'))}
   $principal = New-ScheduledTaskPrincipal -UserId ${psQuote(o.user)} -LogonType Interactive -RunLevel Highest
   $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Priority 4
-  Register-ScheduledTask -TaskName ${psQuote(TASK_NAME)} -Description 'Runs OBS as admin for League Recorder game capture. Turn it off in League Recorder settings.' -Action $action -Principal $principal -Settings $settings -Force | Out-Null${removeLegacyCopy()}
+  Register-ScheduledTask -TaskName ${psQuote(TASK_NAME)} -Description ${psQuote(`Runs OBS as admin for ${APP.displayName} game capture. Turn it off in ${APP.displayName} settings.`)} -Action $action -Principal $principal -Settings $settings -Force | Out-Null${removeLegacyCopy()}
   'ok' | Out-File -Encoding utf8 ${psQuote(o.resultFile)}
   exit 0
 } catch {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   disableScript,
   elevatedRoot,
@@ -9,8 +9,11 @@ import {
   parseTaskXml,
   psQuote,
   taskArguments,
+  taskInstall,
   TASK_NAME,
 } from '../../src/obs/elevated.js';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const args = {
@@ -59,6 +62,27 @@ describe('game capture folder', () => {
     expect(elevatedRoot().endsWith('League Recorder OBS')).toBe(true);
   });
 
+  it('gives a dev build its own task and folder, and leaves the old folder to the installed app', async () => {
+    vi.resetModules();
+    vi.stubEnv('LEAGUE_RECORDER_PROFILE', 'dev');
+    try {
+      const dev = await import('../../src/obs/elevated.js');
+      expect(dev.TASK_NAME).toBe('League Recorder OBS (dev)');
+      expect(dev.TASK_NAME).not.toBe(TASK_NAME);
+      expect(dev.elevatedRoot().endsWith('League Recorder OBS (dev)')).toBe(true);
+      const resultFile = 'C:\\r.txt';
+      const enable = dev.enableScript({ ...args, source: 'C:\\s', user: 'PC\\u', version: '1', resultFile });
+      for (const script of [dev.disableScript(resultFile), enable]) {
+        expect(script).toContain(`-TaskName '${dev.TASK_NAME}'`);
+        expect(script).not.toContain(`-TaskName '${TASK_NAME}'`);
+        expect(script).not.toContain(psQuote(legacyElevatedRoot()));
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
+  });
+
   it('finds the folder from the task exe', () => {
     const root = elevatedRoot();
     expect(elevatedRootOf(join(root, 'obs', 'bin', '64bit', 'obs64.exe'))).toBe(root);
@@ -67,6 +91,22 @@ describe('game capture folder', () => {
   it('calls a task in the old folder outdated, so turning it on again moves it', () => {
     const exe = join(legacyElevatedRoot(), 'obs', 'bin', '64bit', 'obs64.exe');
     expect(isTaskOutdated({ exe, port: 4466, password: 'x' }, '31.1.2')).toBe(true);
+  });
+
+  it("reports the task's own folder and version, not the current folder's", () => {
+    // A task set up before the move: it runs from the old folder, and the new one may not exist.
+    const old = mkdtempSync(join(tmpdir(), 'lr-task-'));
+    try {
+      mkdirSync(join(old, 'obs'));
+      // Set-Content writes a trailing CRLF.
+      writeFileSync(join(old, 'VERSION'), '31.1.2\r\n');
+      const exe = join(old, 'obs', 'bin', '64bit', 'obs64.exe');
+      expect(taskInstall({ exe, port: 4466, password: 'x' })).toEqual({ obsDir: join(old, 'obs'), version: '31.1.2' });
+      rmSync(join(old, 'VERSION'));
+      expect(taskInstall({ exe, port: 4466, password: 'x' }).version).toBeNull();
+    } finally {
+      rmSync(old, { recursive: true, force: true });
+    }
   });
 
   it('removes only the OBS copy from the old folder, never the whole folder', () => {
