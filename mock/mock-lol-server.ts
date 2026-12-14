@@ -11,6 +11,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 //   55s BaronKill
 //   65s GameEnd (victory)
 // After +20s the server returns 404 like the real client after game exit.
+// Events come out every ~8 s of wall time, but their EventTime is a real
+// game's clock (GameEnd at 27:05), so the game isn't taken for a remake.
 
 const PORT = Number(process.env.MOCK_LOL_PORT ?? 2998);
 // e.g. MOCK_LOL_MODE=ARAM or CHERRY (Arena) to test other modes.
@@ -28,13 +30,13 @@ interface MockEvent {
 function buildTimeline(): MockEvent[] {
   return [
     { EventID: 0, EventName: 'GameStart', EventTime: 0 },
-    { EventID: 1, EventName: 'FirstBlood', EventTime: 8, KillerName: 'MockPlayer', VictimName: 'EnemyMid', Assisters: [] },
-    { EventID: 2, EventName: 'ChampionKill', EventTime: 15, KillerName: 'MockPlayer', VictimName: 'EnemyADC', Assisters: ['AllySupport'] },
-    { EventID: 3, EventName: 'DragonKill', EventTime: 25, KillerName: 'MockPlayer', DragonType: 'Infernal' },
-    { EventID: 4, EventName: 'TurretKilled', EventTime: 35, KillerName: 'MockPlayer', TurretKilled: 'Turret_T2_L_MID_PN' },
-    { EventID: 5, EventName: 'MultiKill', EventTime: 45, KillerName: 'MockPlayer', KillStreak: 2 },
-    { EventID: 6, EventName: 'BaronKill', EventTime: 55, KillerName: 'MockPlayer' },
-    { EventID: 7, EventName: 'GameEnd', EventTime: 65, Result: 'Win' },
+    { EventID: 1, EventName: 'FirstBlood', EventTime: 200, KillerName: 'MockPlayer', VictimName: 'EnemyMid', Assisters: [] },
+    { EventID: 2, EventName: 'ChampionKill', EventTime: 375, KillerName: 'MockPlayer', VictimName: 'EnemyADC', Assisters: ['AllySupport'] },
+    { EventID: 3, EventName: 'DragonKill', EventTime: 625, KillerName: 'MockPlayer', DragonType: 'Infernal' },
+    { EventID: 4, EventName: 'TurretKilled', EventTime: 875, KillerName: 'MockPlayer', TurretKilled: 'Turret_T2_L_MID_PN' },
+    { EventID: 5, EventName: 'MultiKill', EventTime: 1125, KillerName: 'MockPlayer', KillStreak: 2 },
+    { EventID: 6, EventName: 'BaronKill', EventTime: 1375, KillerName: 'MockPlayer' },
+    { EventID: 7, EventName: 'GameEnd', EventTime: 1625, Result: 'Win' },
   ];
 }
 
@@ -80,6 +82,14 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
 
   if (url.pathname === '/liveclientdata/activeplayername') {
     sendJson(res, ACTIVE_PLAYER);
+    return;
+  }
+
+  if (url.pathname === '/liveclientdata/playerlist') {
+    sendJson(res, [
+      { riotId: ACTIVE_PLAYER, championName: "Kog'Maw", rawChampionName: 'game_character_displayname_KogMaw', team: 'ORDER' },
+      { riotId: 'Enemy#MOCK', championName: 'Wukong', rawChampionName: 'game_character_displayname_MonkeyKing', team: 'CHAOS' },
+    ]);
     return;
   }
 

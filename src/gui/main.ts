@@ -20,7 +20,7 @@ import { Clipper } from './clipper.js';
 import { GB, planCleanup, type StoragePolicy } from '../core/media/storage.js';
 import type { DiskSpaceReader } from '../core/media/housekeeping.js';
 import { Housekeeper, gb } from './housekeeper.js';
-import type { ClipProgress, GameCaptureStatus, LibraryChange, ObsSetupStatus, SetupProgress } from './protocol.js';
+import type { ClipProgress, DeleteSessionsResult, GameCaptureStatus, LibraryChange, ObsSetupStatus, SetupProgress } from './protocol.js';
 import { BackendService, type ServiceGuiEvent } from './service.js';
 import { defaultGuiSettings, loadGuiSettings, saveGuiSettings, type GuiSettings } from './settings.js';
 import { APP, ffmpegDir, localDataDir, logsDir, obsDir, PROFILE_ENV, userDataDir } from '../app-paths.js';
@@ -36,8 +36,11 @@ import {
   taskInstall,
 } from '../obs/elevated.js';
 import { startFileLog } from './file-log.js';
-import { CreateClipSchema, TitleSchema, mergeRendererSettings, parseArg } from './ipc-validate.js';
+import { CreateClipSchema, SessionIdsSchema, TitleSchema, mergeRendererSettings, parseArg } from './ipc-validate.js';
 import { handleMediaProtocol, registerMediaScheme } from './media-protocol.js';
+import { MatchUpdater } from './match-updater.js';
+import { ChampionAssets } from '../lol/ddragon.js';
+import { LcuClient, gameLogsDir, leagueInstallDir } from '../lol/lcu.js';
 
 /** Windows ties notifications to this id; the Start menu shortcut carries the same one. */
 const APP_USER_MODEL_ID = APP.id;
@@ -446,6 +449,7 @@ async function changeGameCapture(enabled: boolean): Promise<GameCaptureStatus> {
 async function quitApp(): Promise<void> {
   quitting = true;
   housekeeper.stop();
+  matchUpdater.stop();
   await clipper.cancelAll().catch(() => undefined);
   await service.stop().catch(() => undefined);
   app.quit();
@@ -458,8 +462,27 @@ function libraryOptions(): LibraryOptions {
     activeId: service.activeSessionId(),
     // Defined below; only called after boot.
     busyIds: clipper.busySessions(),
+    championIcon: (key) => champions.iconPath(key),
   };
 }
+
+const champions = new ChampionAssets(join(localDataDir(), 'champions'));
+const lcu = new LcuClient();
+const matchUpdater = new MatchUpdater(
+  libraryOptions,
+  {
+    gameLogsDir: async () => gameLogsDir(await leagueInstallDir()),
+    matchHistory: () => lcu.matchHistory(),
+    champions,
+  },
+  (ids) =>
+    service.emitEvent({
+      kind: 'library',
+      message: `match details updated for ${ids.length === 1 ? 'a recording' : `${ids.length} recordings`}`,
+      at: new Date().toISOString(),
+      data: { ids, change: 'updated' } satisfies LibraryChange,
+    }),
+);
 
 let ffmpegInstall: Promise<string> | null = null;
 const ffmpegListeners = new Set<(p: DownloadProgress) => void>();
@@ -622,6 +645,34 @@ function setupIpc(): void {
     void housekeeper.check().catch(() => undefined);
     return true;
   });
+  ipcMain.handle('library:deleteMany', async (e, rawIds: unknown): Promise<DeleteSessionsResult | null> => {
+    const opts = libraryOptions();
+    const ids = [...new Set(parseArg(SessionIdsSchema, rawIds))];
+    for (const id of ids) sessionDir(opts.recordingsDir, id); // validate before asking
+    const parent = BrowserWindow.fromWebContents(e.sender);
+    const options: Electron.MessageBoxOptions = {
+      type: 'warning',
+      buttons: ['Delete', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+      title: 'Delete recordings',
+      message: ids.length === 1 ? 'Delete this recording?' : `Delete ${ids.length} recordings?`,
+      detail: 'The videos and their markers are removed from disk. This cannot be undone.',
+    };
+    const choice = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+    if (choice.response !== 0) return null;
+    const result: DeleteSessionsResult = { deleted: [], failed: [] };
+    for (const id of ids) {
+      try {
+        await deleteSession(libraryOptions(), id);
+        result.deleted.push(id);
+      } catch (err) {
+        result.failed.push({ id, error: (err as Error).message });
+      }
+    }
+    if (result.deleted.length) void housekeeper.check().catch(() => undefined);
+    return result;
+  });
   ipcMain.handle('library:reveal', async (_e, id: unknown) => {
     // Opens the folder itself (shell.openPath would also *run* a file), only ever a session folder.
     const dir = sessionDir(resolveOutDir(), id);
@@ -742,7 +793,7 @@ async function boot(): Promise<void> {
   if (firstRun) await saveGuiSettings(settingsPath(), settings).catch(() => undefined);
   await applyLoginItem();
   syncStartMenuShortcut(firstRun);
-  handleMediaProtocol({ recordingsDir: resolveOutDir, clipsDir: resolveClipsDir });
+  handleMediaProtocol({ recordingsDir: resolveOutDir, clipsDir: resolveClipsDir, championIcon: (key) => champions.iconPath(key) });
   setupIpc();
   await setupTray();
   service.onEvent((e) => {
@@ -751,10 +802,14 @@ async function boot(): Promise<void> {
     if (e.kind === 'state' || e.kind === 'phase' || e.kind === 'game-start' || e.kind === 'game-end') updateTray();
     if (e.kind === 'library' && (e.data as LibraryChange | undefined)?.change === 'finalized') {
       void housekeeper.sweep('match saved').catch(() => undefined);
+      for (const id of (e.data as LibraryChange).ids) matchUpdater.afterGame(id);
     }
+    // The League client is running around a game: finish what earlier runs couldn't.
+    if (e.kind === 'phase') void matchUpdater.run();
   });
   service.setStartGuard(() => housekeeper.canStart());
   housekeeper.start();
+  void matchUpdater.run();
 
   // Open the window first: starting to watch can take a while (first run downloads OBS).
   // The welcome wizard shows even when started in the background, or it would never be seen.

@@ -1,4 +1,5 @@
 // Pure formatting helpers for the renderer (unit-tested in test/renderer).
+import type { MatchSummary } from '../gui/protocol.js';
 
 /** 75 → "1:15", 3725 → "1:02:05". */
 export function formatClock(totalSec: number | null | undefined): string {
@@ -120,4 +121,42 @@ export function suggestClipTitle(markers: readonly { type: string }[], startSec:
       return n > 1 ? `${n}× ${label}` : label;
     });
   return parts.length ? parts.join(' + ') : `Clip at ${formatClock(startSec)}`;
+}
+
+/** 1 -> "1st", 2 -> "2nd", 3 -> "3rd", 4 -> "4th"... */
+export function ordinal(n: number): string {
+  const tens = n % 100;
+  if (tens >= 11 && tens <= 13) return `${n}th`;
+  return `${n}${['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
+}
+
+/** How a match ended, for a badge: Arena shows the placement (top 4 counts as a win). */
+export function outcomeLabel(m: Pick<MatchSummary, 'result' | 'placement'>): { text: string; tone: 'win' | 'loss' | 'neutral' } | null {
+  if (m.placement !== null) return { text: ordinal(m.placement), tone: m.placement <= 4 ? 'win' : 'loss' };
+  if (m.result === 'win') return { text: 'Victory', tone: 'win' };
+  if (m.result === 'loss') return { text: 'Defeat', tone: 'loss' };
+  if (m.result === 'remake') return { text: 'Remake', tone: 'neutral' };
+  return null;
+}
+
+/**
+ * The ids a click selects. A plain click selects one row, Ctrl (or Cmd) adds or
+ * removes one, Shift selects the range from the last row clicked (in list order).
+ */
+export function nextSelection(
+  order: readonly string[],
+  current: readonly string[],
+  anchor: string | null,
+  id: string,
+  mods: { ctrl: boolean; shift: boolean },
+): { ids: string[]; anchor: string } {
+  if (mods.shift && anchor !== null && order.includes(anchor)) {
+    const [a, b] = [order.indexOf(anchor), order.indexOf(id)].sort((x, y) => x - y) as [number, number];
+    const range = order.slice(a, b + 1);
+    return { ids: mods.ctrl ? [...new Set([...current, ...range])] : range, anchor };
+  }
+  if (mods.ctrl) {
+    return { ids: current.includes(id) ? current.filter((x) => x !== id) : [...current, id], anchor: id };
+  }
+  return { ids: [id], anchor: id };
 }

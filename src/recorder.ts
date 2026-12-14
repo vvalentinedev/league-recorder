@@ -3,6 +3,7 @@ import { extname, join, resolve } from 'node:path';
 import type { IObsClient } from './obs/client.js';
 import type { LoLPoller } from './lol/poller.js';
 import type { GameInfo, LoLEvent, Marker } from './lol/types.js';
+import { resultFromGameEnd } from './lol/match-info.js';
 import { appendEvent, appendMarker, createSession, finalizeSession, setSessionGame, type Session } from './store.js';
 
 export interface RecorderOptions {
@@ -59,17 +60,21 @@ export class Recorder {
       }
     });
     this.poller.on('event', async (event) => {
+      const result = resultFromGameEnd(event, this.gameInfo?.gameMode);
+      if (result) await this.updateGame({ result, resultSource: 'live' });
       if (this.session) await appendEvent(this.session, event).catch(logStoreError);
       else if (this.starting) this.pendingEvents.push(event);
     });
-    this.poller.on('game-info', async (info) => {
-      this.gameInfo = info;
-      if (this.session) await setSessionGame(this.session, info).catch(logStoreError);
-    });
+    this.poller.on('game-info', (info) => this.updateGame(info));
     this.poller.on('game-end', async () => {
       console.log('[recorder] GameEnd detected, stopping immediately...');
       await this.stopRecording('auto: GameEnd');
     });
+  }
+
+  private async updateGame(update: GameInfo): Promise<void> {
+    this.gameInfo = { ...this.gameInfo, ...update };
+    if (this.session) await setSessionGame(this.session, update).catch(logStoreError);
   }
 
   private async startRecording(reason: string): Promise<void> {

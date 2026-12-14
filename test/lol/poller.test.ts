@@ -16,6 +16,7 @@ function fakeClient(opts: { events: LoLEvent[]; notReadyPolls?: number; gameMode
       return opts.events;
     },
     getActivePlayerName: async () => (opts.player === undefined ? 'Me#EUW' : opts.player),
+    getChampionOf: async (riotId: string) => (riotId === 'Me#EUW' ? { key: 'KogMaw', name: "Kog'Maw" } : null),
   };
   return client as unknown as LoLClient;
 }
@@ -55,7 +56,7 @@ describe('LoLPoller', () => {
     await vi.waitFor(() => expect(seen.raw).toHaveLength(3));
   });
 
-  it('reports the game mode, then again once the active player is known', async () => {
+  it('reports the game mode, then again once the active player and their champion are known', async () => {
     let player: string | null = null;
     const client = fakeClient({ events, gameMode: 'CHERRY' });
     (client as unknown as { getActivePlayerName: () => Promise<string | null> }).getActivePlayerName = async () => player;
@@ -63,7 +64,12 @@ describe('LoLPoller', () => {
     await vi.waitFor(() => expect(seen.info).toEqual([{ gameMode: 'CHERRY', mapName: 'Map12' }]));
     player = 'Me#EUW';
     await vi.waitFor(() => expect(seen.info).toHaveLength(2));
-    expect(seen.info[1]).toEqual({ gameMode: 'CHERRY', mapName: 'Map12', activePlayer: 'Me#EUW' });
+    expect(seen.info[1]).toEqual({
+      gameMode: 'CHERRY',
+      mapName: 'Map12',
+      activePlayer: 'Me#EUW',
+      champion: { key: 'KogMaw', name: "Kog'Maw" },
+    });
     await new Promise((r) => setTimeout(r, 20));
     expect(seen.info).toHaveLength(2);
   });

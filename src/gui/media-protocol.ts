@@ -3,7 +3,9 @@
 //   lr-media://session/<id>/video
 //   lr-media://clip/<id>/video
 //   lr-media://clip/<id>/thumb
-// so the renderer can only reach those files inside session and clip folders.
+//   lr-media://champion/<key>/icon
+// so the renderer can only reach those files inside session and clip folders,
+// and the champion icon cache.
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { extname, join } from 'node:path';
@@ -29,6 +31,7 @@ const MIME: Record<string, string> = {
   '.mkv': 'video/webm',
   '.webm': 'video/webm',
   '.jpg': 'image/jpeg',
+  '.png': 'image/png',
 };
 
 function text(status: number, body: string): Response {
@@ -38,6 +41,8 @@ function text(status: number, body: string): Response {
 export interface MediaDirs {
   recordingsDir(): string;
   clipsDir(): string;
+  /** A champion's cached icon, or null for a key that isn't one. */
+  championIcon(key: string): string | null;
 }
 
 /** The file a media URL names, or null. Throws on a malformed id. */
@@ -45,6 +50,7 @@ async function resolveFile(host: string, id: string, what: string, dirs: MediaDi
   if (host === 'session' && what === 'video') return findSessionVideo(sessionDir(dirs.recordingsDir(), id));
   if (host === 'clip' && what === 'video') return join(clipDir(dirs.clipsDir(), id), CLIP_VIDEO);
   if (host === 'clip' && what === 'thumb') return join(clipDir(dirs.clipsDir(), id), CLIP_THUMB);
+  if (host === 'champion' && what === 'icon') return dirs.championIcon(id);
   return null;
 }
 

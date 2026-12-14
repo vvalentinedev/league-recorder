@@ -3,7 +3,9 @@
 // No electron imports: the same code backs the GUI and the tests.
 import { readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { LibrarySession, SessionDetail, SessionMarker } from '../../gui/protocol.js';
+import type { LibrarySession, MatchSummary, SessionDetail, SessionMarker } from '../../gui/protocol.js';
+import { isChampionKey, modeLabel } from '../../lol/match-info.js';
+import type { GameInfo } from '../../lol/types.js';
 import { expiryFor } from './storage.js';
 
 export interface LibraryOptions {
@@ -14,6 +16,8 @@ export interface LibraryOptions {
   activeId?: string | null;
   /** Sessions a clip is being cut from: they can't be deleted until it's done. */
   busyIds?: ReadonlySet<string>;
+  /** Where a champion's cached icon is (it may not exist yet); without it no icons are shown. */
+  championIcon?: (key: string) => string | null;
   now?: () => Date;
 }
 
@@ -32,7 +36,7 @@ export function sessionDir(recordingsDir: string, id: unknown): string {
 
 type Meta = Record<string, unknown>;
 
-async function readMeta(dir: string): Promise<Meta | null> {
+export async function readMeta(dir: string): Promise<Meta | null> {
   const raw = await readFile(join(dir, 'meta.json'), 'utf8').catch(() => null);
   if (raw === null) return null;
   try {
@@ -105,6 +109,29 @@ export function cleanTitle(v: unknown): string | null {
   return t || null;
 }
 
+async function matchSummary(meta: Meta, opts: LibraryOptions): Promise<MatchSummary> {
+  const game: GameInfo = meta.game && typeof meta.game === 'object' && !Array.isArray(meta.game) ? (meta.game as GameInfo) : {};
+  const result = game.result === 'win' || game.result === 'loss' || game.result === 'remake' ? game.result : null;
+  const placement = typeof game.placement === 'number' && game.placement >= 1 && game.placement <= 8 ? game.placement : null;
+  let champion: MatchSummary['champion'] = null;
+  const key = game.champion?.key;
+  if (isChampionKey(key)) {
+    const icon = opts.championIcon?.(key);
+    const hasIcon = icon ? await stat(icon).then((s) => s.isFile(), () => false) : false;
+    const name = typeof game.champion?.name === 'string' && game.champion.name ? game.champion.name : key;
+    champion = { key, name, iconUrl: hasIcon ? `lr-media://champion/${key}/icon` : null };
+  }
+  return {
+    mode: modeLabel({
+      queueId: typeof game.queueId === 'number' ? game.queueId : undefined,
+      gameMode: typeof game.gameMode === 'string' ? game.gameMode : undefined,
+    }),
+    result,
+    placement,
+    champion,
+  };
+}
+
 async function summarize(dir: string, id: string, meta: Meta, opts: LibraryOptions): Promise<LibrarySession> {
   const startedAt = str(meta.startedAt) ?? new Date((await stat(dir)).mtimeMs).toISOString();
   const endedAt = str(meta.endedAt);
@@ -134,6 +161,7 @@ async function summarize(dir: string, id: string, meta: Meta, opts: LibraryOptio
     kept,
     expiresAt,
     status,
+    match: await matchSummary(meta, opts),
   };
 }
 

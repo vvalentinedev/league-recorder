@@ -28,6 +28,7 @@ function session(id: string, endedHoursAgo: number, gb: number, extra: Partial<L
     kept: false,
     expiresAt: null,
     status: 'ready',
+    match: { mode: null, result: null, placement: null, champion: null },
     ...extra,
   };
 }

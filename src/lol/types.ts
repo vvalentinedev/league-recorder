@@ -4,13 +4,31 @@ export interface LoLGameStats {
   mapName?: string;
 }
 
-/** What a session records about its game, so key moments can be re-derived per mode later. */
+export type MatchResult = 'win' | 'loss' | 'remake';
+
+/**
+ * What a session records about its game (meta.json "game"), so the library can
+ * describe the match and key moments can be re-derived per mode later. Filled
+ * in from the Live Client while recording, then from the game's log and the
+ * League client's match history once the game is over.
+ */
 export interface GameInfo {
   /** e.g. CLASSIC (Summoner's Rift), ARAM, CHERRY (Arena). */
-  gameMode: string;
+  gameMode?: string;
   mapName?: string;
   /** Riot ID of the player on this machine, once the game reports it. */
   activePlayer?: string;
+  /** The active player's champion: key is Data Dragon's id (e.g. MonkeyKing), name its display name. */
+  champion?: { key: string; name?: string };
+  gameId?: number;
+  queueId?: number;
+  result?: MatchResult;
+  /** Arena: final placement, 1 to 8. */
+  placement?: number;
+  /** live: the Live Client's GameEnd event; client: the League client's match history (final). */
+  resultSource?: 'live' | 'client';
+  /** The game's own log was searched for this session (found or not). */
+  logChecked?: boolean;
 }
 
 export interface LoLEvent {

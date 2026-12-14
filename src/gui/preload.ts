@@ -1,7 +1,7 @@
 // Note: this file is compiled as CommonJS (tsconfig.preload.json) because
 // Electron ignores "type": "module" for .js preloads — ESM output fails to load.
 import { contextBridge, ipcRenderer } from 'electron';
-import type { GameCaptureStatus, ObsSetupStatus, RecorderApi, ServiceGuiEvent, SettingsData } from './protocol.js';
+import type { DeleteSessionsResult, GameCaptureStatus, ObsSetupStatus, RecorderApi, ServiceGuiEvent, SettingsData } from './protocol.js';
 
 // Never hang silently if the main-process handler is missing: fail loudly after 10s.
 // Deleting (and saving settings that delete) waits on a native confirmation dialog, so those get no timeout.
@@ -30,6 +30,8 @@ const api: RecorderApi = {
   getSession: (id) => invoke('library:get', id),
   setKept: (id, kept) => invoke('library:setKept', id, kept),
   deleteSession: (id) => ipcRenderer.invoke('library:delete', id) as Promise<boolean>,
+  // Waits on a native confirmation dialog: no timeout.
+  deleteSessions: (ids) => ipcRenderer.invoke('library:deleteMany', ids) as Promise<DeleteSessionsResult | null>,
   revealSession: (id) => invoke('library:reveal', id),
   renameSession: (id, title) => invoke('library:rename', id, title),
   openRecordings: () => invoke('folder:openRecordings'),

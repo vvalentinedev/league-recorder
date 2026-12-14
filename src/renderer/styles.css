@@ -13,6 +13,8 @@
   --warn: #e2a63b;
   --danger: #e5534b;
   --danger-bg: #e5534b1f;
+  --win: #4c8dff;
+  --win-bg: #4c8dff1f;
 
   --cat-kill: #e5534b;
   --cat-objective: #a371f7;
@@ -424,6 +426,81 @@ button:focus-visible {
   gap: 4px 10px;
   margin-top: 2px;
   color: var(--muted);
+  font-size: 12px;
+}
+
+.session-list:focus {
+  outline: none;
+}
+
+.champ-icon {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius);
+  object-fit: cover;
+  background: var(--surface-2);
+}
+.champ-icon.placeholder {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.row-match {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  min-width: 0;
+  font-size: 12px;
+}
+.row-about {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.outcome {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+}
+.outcome.win {
+  color: var(--win);
+  background: var(--win-bg);
+}
+.outcome.loss {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+.outcome.neutral {
+  color: var(--muted);
+  background: var(--surface-2);
+}
+
+.selection-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 24px 20px;
+}
+.selection-panel h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.selection-panel .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.selection-panel .hint {
+  margin: 8px 0 0;
   font-size: 12px;
 }
 

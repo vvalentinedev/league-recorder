@@ -26,6 +26,21 @@ export interface ServiceGuiEvent {
 }
 
 /** One session in the Library list. */
+/** What a recording's match was, as far as it's known. */
+export interface MatchSummary {
+  /** e.g. "Ranked Solo/Duo", "ARAM", "Arena"; null when unknown. */
+  mode: string | null;
+  result: 'win' | 'loss' | 'remake' | null;
+  /** Arena: final placement, 1 to 8. */
+  placement: number | null;
+  champion: {
+    key: string;
+    name: string;
+    /** lr-media:// URL of its icon, or null until the icon is downloaded. */
+    iconUrl: string | null;
+  } | null;
+}
+
 export interface LibrarySession {
   id: string;
   /** The name the user gave it; null shows the date. */
@@ -41,6 +56,13 @@ export interface LibrarySession {
   expiresAt: string | null;
   /** partial: never finalized (the app stopped mid-match). */
   status: 'recording' | 'ready' | 'partial';
+  match: MatchSummary;
+}
+
+export interface DeleteSessionsResult {
+  deleted: string[];
+  /** The ones that couldn't be deleted (still recording, a clip being cut, ...) and why. */
+  failed: { id: string; error: string }[];
 }
 
 export interface SetupProgress {
@@ -52,7 +74,7 @@ export interface SetupProgress {
 
 export interface LibraryChange {
   ids: string[];
-  change: 'created' | 'finalized' | 'deleted';
+  change: 'created' | 'finalized' | 'deleted' | 'updated';
 }
 
 /** ok: room for the next match. low: it may not fit. critical: recording stops. */
@@ -214,6 +236,8 @@ export interface RecorderApi {
   setKept(id: string, kept: boolean): Promise<LibrarySession>;
   /** Asks for confirmation in a native dialog; resolves false if the user cancels. */
   deleteSession(id: string): Promise<boolean>;
+  /** Deletes several after one confirmation; null if the user cancels. */
+  deleteSessions(ids: string[]): Promise<DeleteSessionsResult | null>;
   revealSession(id: string): Promise<void>;
   /** An empty title clears it (the date shows again). */
   renameSession(id: string, title: string): Promise<LibrarySession>;

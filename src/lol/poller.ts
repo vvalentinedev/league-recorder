@@ -131,18 +131,20 @@ export class LoLPoller extends EventEmitter {
     }
   }
 
-  /** Emits the game's mode and map once per game, and again when the active player is first known. */
+  /** Emits the game's mode and map once per game, and again when the active player (and their champion) is known. */
   private async updateGameInfo(stats: { gameMode: string; mapName?: string }): Promise<void> {
-    if (this.gameInfo?.activePlayer) return;
-    const activePlayer = (await this.lol.getActivePlayerName().catch(() => null)) ?? undefined;
-    if (this.gameInfo && !activePlayer) return;
+    if (this.gameInfo?.champion) return;
+    const activePlayer = this.gameInfo?.activePlayer ?? (await this.lol.getActivePlayerName().catch(() => null)) ?? undefined;
+    const champion = activePlayer ? ((await this.lol.getChampionOf(activePlayer).catch(() => null)) ?? undefined) : undefined;
+    if (this.gameInfo && activePlayer === this.gameInfo.activePlayer && !champion) return;
     this.gameInfo = {
       gameMode: stats.gameMode,
       ...(stats.mapName ? { mapName: stats.mapName } : {}),
       ...(activePlayer ? { activePlayer } : {}),
+      ...(champion ? { champion } : {}),
     };
     console.log(
-      `[lol] game: mode=${this.gameInfo.gameMode} map=${this.gameInfo.mapName ?? '?'} player=${activePlayer ?? '(not yet known)'}`,
+      `[lol] game: mode=${stats.gameMode} map=${stats.mapName ?? '?'} player=${activePlayer ?? '(not yet known)'} champion=${champion?.key ?? '(not yet known)'}`,
     );
     this.emit('game-info', { ...this.gameInfo });
   }

@@ -35,6 +35,9 @@ export const TitleSchema = z
   .max(200)
   .transform((v) => cleanTitle(v) ?? '');
 
+/** Session ids to act on at once; each is checked by the library. */
+export const SessionIdsSchema = z.array(z.string().max(100)).min(1).max(1000);
+
 /** A clip request from the renderer; the session id is checked by the library. */
 export const CreateClipSchema = z
   .object({

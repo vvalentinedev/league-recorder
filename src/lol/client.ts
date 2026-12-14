@@ -1,5 +1,6 @@
 import http from 'node:http';
 import https from 'node:https';
+import { championKeyFromRaw } from './match-info.js';
 import { RIOT_ROOT_CA_PEM } from './riot-cert.js';
 import type { GameEventData, LoLEvent, LoLGameStats } from './types.js';
 
@@ -27,7 +28,7 @@ export class LoLCertificateError extends Error {
 // The Live Client's leaf certificate is not issued for "127.0.0.1", so the
 // hostname check is skipped — the CA pin is the trust anchor, and we only ever
 // talk to loopback. Never disable TLS verification process-wide.
-const riotAgent = new https.Agent({
+export const riotAgent = new https.Agent({
   ca: RIOT_ROOT_CA_PEM,
   checkServerIdentity: () => undefined,
   keepAlive: true,
@@ -109,6 +110,20 @@ export class LoLClient {
     if (res.status < 200 || res.status >= 300) return null;
     const name = JSON.parse(res.body) as unknown;
     return typeof name === 'string' && name ? name : null;
+  }
+
+  /** The champion the given player (Riot ID) is playing, or null if the game doesn't say. */
+  async getChampionOf(riotId: string): Promise<{ key: string; name?: string } | null> {
+    const res = await this.get('/liveclientdata/playerlist');
+    if (res.status < 200 || res.status >= 300) return null;
+    const players = JSON.parse(res.body) as unknown;
+    if (!Array.isArray(players)) return null;
+    const me = (players as Record<string, unknown>[]).find(
+      (p) => p && (p.riotId === riotId || p.summonerName === riotId || `${String(p.riotIdGameName)}#${String(p.riotIdTagLine)}` === riotId),
+    );
+    const key = championKeyFromRaw(me?.rawChampionName);
+    if (!me || !key) return null;
+    return typeof me.championName === 'string' && me.championName ? { key, name: me.championName } : { key };
   }
 
   async isInGame(): Promise<boolean> {

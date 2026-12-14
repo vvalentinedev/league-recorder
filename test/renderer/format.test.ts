@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   currentMarkerIndex,
+  nextSelection,
+  ordinal,
+  outcomeLabel,
   expiryLabel,
   formatBytes,
   formatClock,
@@ -98,5 +101,34 @@ describe('suggestClipTitle', () => {
   it('falls back to where the clip starts', () => {
     expect(suggestClipTitle([m('GameStart')], 1394)).toBe('Clip at 23:14');
     expect(suggestClipTitle([], 5)).toBe('Clip at 0:05');
+  });
+});
+
+describe('match outcome', () => {
+  it('labels results and Arena placements', () => {
+    expect(outcomeLabel({ result: 'win', placement: null })).toEqual({ text: 'Victory', tone: 'win' });
+    expect(outcomeLabel({ result: 'loss', placement: null })).toEqual({ text: 'Defeat', tone: 'loss' });
+    expect(outcomeLabel({ result: 'remake', placement: null })).toEqual({ text: 'Remake', tone: 'neutral' });
+    expect(outcomeLabel({ result: 'win', placement: 3 })).toEqual({ text: '3rd', tone: 'win' });
+    expect(outcomeLabel({ result: 'loss', placement: 7 })).toEqual({ text: '7th', tone: 'loss' });
+    expect(outcomeLabel({ result: null, placement: null })).toBeNull();
+    expect([1, 2, 3, 4, 11, 12, 13, 21].map(ordinal)).toEqual(['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st']);
+  });
+});
+
+describe('nextSelection', () => {
+  const order = ['a', 'b', 'c', 'd', 'e'];
+  const none = { ctrl: false, shift: false };
+  it('selects one row on a plain click', () => {
+    expect(nextSelection(order, ['a', 'c'], 'a', 'd', none)).toEqual({ ids: ['d'], anchor: 'd' });
+  });
+  it('adds and removes rows with Ctrl', () => {
+    expect(nextSelection(order, ['a'], 'a', 'c', { ctrl: true, shift: false })).toEqual({ ids: ['a', 'c'], anchor: 'c' });
+    expect(nextSelection(order, ['a', 'c'], 'c', 'a', { ctrl: true, shift: false })).toEqual({ ids: ['c'], anchor: 'a' });
+  });
+  it('selects a range with Shift, either way, from the anchor', () => {
+    expect(nextSelection(order, ['b'], 'b', 'd', { ctrl: false, shift: true })).toEqual({ ids: ['b', 'c', 'd'], anchor: 'b' });
+    expect(nextSelection(order, ['d'], 'd', 'b', { ctrl: false, shift: true })).toEqual({ ids: ['b', 'c', 'd'], anchor: 'd' });
+    expect(nextSelection(order, ['a'], 'd', 'e', { ctrl: true, shift: true }).ids.sort()).toEqual(['a', 'd', 'e']);
   });
 });

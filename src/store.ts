@@ -36,8 +36,9 @@ export function appendEvent(session: Session, event: LoLEvent): Promise<void> {
   return queued(session, () => appendFile(join(session.dir, 'events.jsonl'), JSON.stringify(event) + '\n'));
 }
 
-/** Records the game's mode, map and active player in meta.json, keeping what is already there. */
-export function setSessionGame(session: Session, game: GameInfo): Promise<void> {
+/** Adds to what meta.json says about the game (mode, champion, result, ...), keeping the rest of the file. */
+export function setSessionGame(session: Session, update: GameInfo): Promise<void> {
+  const game = { ...session.game, ...update };
   session.game = game;
   return queued(session, async () => {
     const prev = await readFile(join(session.dir, 'meta.json'), 'utf8')
