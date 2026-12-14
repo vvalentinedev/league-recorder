@@ -3,7 +3,7 @@ import http from 'node:http';
 import https from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { LoLCertificateError, LoLClient, LoLNotInGameError } from '../../src/lol/client.js';
+import { LoLCertificateError, LoLClient, LoLEventsNotReadyError, LoLNotInGameError } from '../../src/lol/client.js';
 
 const fixture = (f: string) => readFileSync(new URL(`../fixtures/${f}`, import.meta.url));
 
@@ -22,9 +22,14 @@ const routes: Handler = (req, res) => {
     res.end(JSON.stringify({ gameTime: 12.5, gameMode: 'CLASSIC', mapName: 'Map11' }));
     return;
   }
-  if (req.url?.startsWith('/liveclientdata/eventdata')) {
+  if (req.url === '/liveclientdata/eventdata') {
     res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ Events: [{ EventID: 1, EventName: 'GameStart', EventTime: 0 }] }));
+    res.end(JSON.stringify({ Events: [{ EventID: 0, EventName: 'GameStart', EventTime: 0 }] }));
+    return;
+  }
+  if (req.url === '/liveclientdata/activeplayername') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify('Me#EUW'));
     return;
   }
   res.writeHead(404);
@@ -40,14 +45,27 @@ describe('LoLClient', () => {
     const port = await listen(http.createServer(routes));
     const client = new LoLClient(`http://127.0.0.1:${port}`);
     await expect(client.getGameStats()).resolves.toEqual({ gameTime: 12.5, gameMode: 'CLASSIC', mapName: 'Map11' });
-    await expect(client.getEvents(0)).resolves.toHaveLength(1);
+    await expect(client.getEvents()).resolves.toEqual([{ EventID: 0, EventName: 'GameStart', EventTime: 0 }]);
+    await expect(client.getActivePlayerName()).resolves.toBe('Me#EUW');
+  });
+
+  it('reports 400 from eventdata as "not ready" instead of hiding it', async () => {
+    const port = await listen(
+      http.createServer((_req, res) => {
+        res.writeHead(400);
+        res.end('not ready');
+      }),
+    );
+    const client = new LoLClient(`http://127.0.0.1:${port}`);
+    await expect(client.getEvents()).rejects.toBeInstanceOf(LoLEventsNotReadyError);
+    await expect(client.getActivePlayerName()).resolves.toBeNull();
   });
 
   it('maps 404 to "not in game"', async () => {
     const port = await listen(http.createServer((_req, res) => (res.writeHead(404), res.end())));
     const client = new LoLClient(`http://127.0.0.1:${port}`);
     await expect(client.getGameStats()).resolves.toBeNull();
-    await expect(client.getEvents(0)).rejects.toBeInstanceOf(LoLNotInGameError);
+    await expect(client.getEvents()).rejects.toBeInstanceOf(LoLNotInGameError);
   });
 
   it('rejects an https server whose certificate is not signed by Riot', async () => {

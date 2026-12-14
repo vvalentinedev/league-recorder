@@ -4,6 +4,15 @@ export interface LoLGameStats {
   mapName?: string;
 }
 
+/** What a session records about its game, so key moments can be re-derived per mode later. */
+export interface GameInfo {
+  /** e.g. CLASSIC (Summoner's Rift), ARAM, CHERRY (Arena). */
+  gameMode: string;
+  mapName?: string;
+  /** Riot ID of the player on this machine, once the game reports it. */
+  activePlayer?: string;
+}
+
 export interface LoLEvent {
   EventID: number;
   EventName: string;

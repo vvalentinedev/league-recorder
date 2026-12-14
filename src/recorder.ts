@@ -2,7 +2,8 @@ import { rename, stat } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
 import type { IObsClient } from './obs/client.js';
 import type { LoLPoller } from './lol/poller.js';
-import { appendMarker, createSession, finalizeSession, type Session } from './store.js';
+import type { GameInfo, LoLEvent, Marker } from './lol/types.js';
+import { appendEvent, appendMarker, createSession, finalizeSession, setSessionGame, type Session } from './store.js';
 
 export interface RecorderOptions {
   outDir: string;
@@ -18,7 +19,10 @@ export class Recorder {
   private recording = false;
   private starting = false;
   private pendingStop = false;
-  private pendingMarkers: import('./lol/types.js').Marker[] = [];
+  private pendingMarkers: Marker[] = [];
+  private pendingEvents: LoLEvent[] = [];
+  /** The current game's info, kept until a session exists to record it in. */
+  private gameInfo: GameInfo | null = null;
 
   constructor(
     private poller: LoLPoller,
@@ -54,6 +58,14 @@ export class Recorder {
         console.log('[recorder] no active session, marker dropped (not recording)');
       }
     });
+    this.poller.on('event', async (event) => {
+      if (this.session) await appendEvent(this.session, event).catch(logStoreError);
+      else if (this.starting) this.pendingEvents.push(event);
+    });
+    this.poller.on('game-info', async (info) => {
+      this.gameInfo = info;
+      if (this.session) await setSessionGame(this.session, info).catch(logStoreError);
+    });
     this.poller.on('game-end', async () => {
       console.log('[recorder] GameEnd detected, stopping immediately...');
       await this.stopRecording('auto: GameEnd');
@@ -71,6 +83,7 @@ export class Recorder {
       if (this.opts.canStart && !(await this.opts.canStart())) {
         console.warn(`[recorder] not recording this match (${reason}): start refused`);
         this.pendingMarkers = [];
+        this.pendingEvents = [];
         return;
       }
       const recordDir = resolve(this.opts.outDir);
@@ -80,6 +93,9 @@ export class Recorder {
       await this.obs.startRecord();
       this.recording = true;
       this.session = await createSession(this.opts.outDir);
+      if (this.gameInfo) await setSessionGame(this.session, this.gameInfo).catch(logStoreError);
+      for (const e of this.pendingEvents) await appendEvent(this.session, e).catch(logStoreError);
+      this.pendingEvents = [];
       for (const m of this.pendingMarkers) await appendMarker(this.session, m);
       if (this.pendingMarkers.length) console.log(`[recorder] flushed ${this.pendingMarkers.length} buffered marker(s)`);
       this.pendingMarkers = [];
@@ -123,6 +139,7 @@ export class Recorder {
         });
         const id = this.session.id;
         this.session = null;
+        this.gameInfo = null;
         this.opts.onSessionChanged?.(id, 'finalized');
       }
       console.log(`[recorder] ■ recording stopped (${reason})`);
@@ -195,4 +212,8 @@ async function renameWhenFree(from: string, to: string, timeoutMs = 30000): Prom
       await new Promise((r) => setTimeout(r, 500));
     }
   }
+}
+
+function logStoreError(err: Error): void {
+  console.error(`[recorder] could not save game data: ${err.message}`);
 }

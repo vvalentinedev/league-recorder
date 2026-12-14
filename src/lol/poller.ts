@@ -1,6 +1,9 @@
 import { EventEmitter } from 'node:events';
-import { LoLCertificateError, LoLClient, LoLNotInGameError } from './client.js';
-import { summarizeEvent, toHighlightType, type LoLEvent, type Marker } from './types.js';
+import { LoLCertificateError, LoLClient, LoLEventsNotReadyError, LoLNotInGameError } from './client.js';
+import { summarizeEvent, toHighlightType, type GameInfo, type LoLEvent, type Marker } from './types.js';
+
+/** Events still not ready this long into a game means they are being lost: say so. */
+const NOT_READY_WARN_MS = 120_000;
 
 export interface PollerOptions {
   inGamePollMs: number;
@@ -11,6 +14,10 @@ export interface PollerEvents {
   'game-start': (info: { gameTime: number }) => void;
   'game-end': (info: { gameTime: number }) => void;
   marker: (marker: Marker, raw: LoLEvent) => void;
+  /** Every Live Client event, highlight or not, once each. */
+  event: (raw: LoLEvent) => void;
+  /** The game's mode and map, then again once the active player is known. */
+  'game-info': (info: GameInfo) => void;
   'phase': (inGame: boolean) => void;
 }
 
@@ -18,7 +25,11 @@ export class LoLPoller extends EventEmitter {
   private timer: NodeJS.Timeout | null = null;
   private running = false;
   private inGame = false;
-  private lastEventId = 0;
+  // The game's first event (GameStart) has EventID 0, so nothing is seen yet at -1.
+  private lastEventId = -1;
+  private gameInfo: GameInfo | null = null;
+  private notReadySince: number | null = null;
+  private notReadyWarned = false;
   private markerSeq = 0;
   private seenGameStart = false;
   private certErrorLogged = false;
@@ -72,7 +83,10 @@ export class LoLPoller extends EventEmitter {
         this.emit('phase', nowInGame);
         if (!nowInGame) {
           this.seenGameStart = false;
-          this.lastEventId = 0;
+          this.lastEventId = -1;
+          this.gameInfo = null;
+          this.notReadySince = null;
+          this.notReadyWarned = false;
         }
       }
 
@@ -81,12 +95,23 @@ export class LoLPoller extends EventEmitter {
         return;
       }
 
+      await this.updateGameInfo(stats);
+
       let events: LoLEvent[] = [];
       try {
-        events = await this.lol.getEvents(this.lastEventId);
+        events = await this.lol.getEvents();
+        if (this.notReadySince !== null) {
+          console.log(`[lol] events available after ${Math.round((Date.now() - this.notReadySince) / 1000)}s`);
+          this.notReadySince = null;
+        }
       } catch (err) {
         if (err instanceof LoLNotInGameError) {
           this.schedule(this.opts.outOfGamePollMs);
+          return;
+        }
+        if (err instanceof LoLEventsNotReadyError) {
+          this.noteNotReady(err);
+          this.schedule(this.opts.inGamePollMs);
           return;
         }
         throw err;
@@ -106,7 +131,34 @@ export class LoLPoller extends EventEmitter {
     }
   }
 
+  /** Emits the game's mode and map once per game, and again when the active player is first known. */
+  private async updateGameInfo(stats: { gameMode: string; mapName?: string }): Promise<void> {
+    if (this.gameInfo?.activePlayer) return;
+    const activePlayer = (await this.lol.getActivePlayerName().catch(() => null)) ?? undefined;
+    if (this.gameInfo && !activePlayer) return;
+    this.gameInfo = {
+      gameMode: stats.gameMode,
+      ...(stats.mapName ? { mapName: stats.mapName } : {}),
+      ...(activePlayer ? { activePlayer } : {}),
+    };
+    console.log(
+      `[lol] game: mode=${this.gameInfo.gameMode} map=${this.gameInfo.mapName ?? '?'} player=${activePlayer ?? '(not yet known)'}`,
+    );
+    this.emit('game-info', { ...this.gameInfo });
+  }
+
+  private noteNotReady(err: LoLEventsNotReadyError): void {
+    if (this.notReadySince === null) {
+      this.notReadySince = Date.now();
+      console.log(`[lol] ${err.message} (normal during the loading screen)`);
+    } else if (!this.notReadyWarned && Date.now() - this.notReadySince > NOT_READY_WARN_MS) {
+      this.notReadyWarned = true;
+      console.warn(`[lol] events still not ready after ${NOT_READY_WARN_MS / 1000}s: key moments are being lost. ${err.message}`);
+    }
+  }
+
   private handleEvent(e: LoLEvent): void {
+    this.emit('event', e);
     const type = toHighlightType(e.EventName);
     if (e.EventName === 'GameStart' && !this.seenGameStart) {
       this.seenGameStart = true;

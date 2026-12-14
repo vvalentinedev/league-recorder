@@ -1,12 +1,13 @@
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Marker } from './lol/types.js';
+import type { GameInfo, LoLEvent, Marker } from './lol/types.js';
 
 export interface Session {
   id: string;
   dir: string;
   startedAt: string;
   markers: Marker[];
+  game?: GameInfo;
 }
 
 export async function createSession(outDir: string): Promise<Session> {
@@ -26,10 +27,41 @@ export async function appendMarker(session: Session, marker: Marker): Promise<vo
   await appendFile(join(session.dir, 'markers.jsonl'), JSON.stringify(marker) + '\n');
 }
 
+/**
+ * Every raw Live Client event, one JSON object per line (events.jsonl). Markers
+ * are derived from these: keeping them lets key moments be re-derived for
+ * recordings made before the rules changed.
+ */
+export function appendEvent(session: Session, event: LoLEvent): Promise<void> {
+  return queued(session, () => appendFile(join(session.dir, 'events.jsonl'), JSON.stringify(event) + '\n'));
+}
+
+/** Records the game's mode, map and active player in meta.json, keeping what is already there. */
+export function setSessionGame(session: Session, game: GameInfo): Promise<void> {
+  session.game = game;
+  return queued(session, async () => {
+    const prev = await readFile(join(session.dir, 'meta.json'), 'utf8')
+      .then((raw) => JSON.parse(raw) as Record<string, unknown>)
+      .catch(() => ({ id: session.id, startedAt: session.startedAt }));
+    await writeFile(join(session.dir, 'meta.json'), JSON.stringify({ ...prev, game }, null, 2));
+  });
+}
+
+// Event listeners fire without waiting for each other: writes to one session's
+// files go through a queue so lines keep their order and meta.json isn't torn.
+const writeQueues = new WeakMap<Session, Promise<void>>();
+
+function queued(session: Session, write: () => Promise<void>): Promise<void> {
+  const next = (writeQueues.get(session) ?? Promise.resolve()).then(write);
+  writeQueues.set(session, next.catch(() => undefined));
+  return next;
+}
+
 export async function finalizeSession(
   session: Session,
   info: { endedAt: string; markerCount: number; videoFile?: string },
 ): Promise<void> {
+  await writeQueues.get(session);
   // The user may have marked the session Kept, or named it, while it was recording.
   const prev = await readFile(join(session.dir, 'meta.json'), 'utf8')
     .then((raw) => JSON.parse(raw) as { kept?: unknown; title?: unknown })
@@ -39,6 +71,7 @@ export async function finalizeSession(
     startedAt: session.startedAt,
     endedAt: info.endedAt,
     markerCount: info.markerCount,
+    ...(session.game ? { game: session.game } : {}),
     ...(info.videoFile ? { videoFile: info.videoFile } : {}),
     ...(prev.kept === true ? { kept: true } : {}),
     ...(typeof prev.title === 'string' && prev.title ? { title: prev.title } : {}),

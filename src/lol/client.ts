@@ -9,6 +9,13 @@ export class LoLNotInGameError extends Error {
   }
 }
 
+/** The Live Client answered 400 to eventdata: events aren't ready yet (loading screen). */
+export class LoLEventsNotReadyError extends Error {
+  constructor(readonly body: string) {
+    super(`Live Client events not ready (HTTP 400)${body ? `: ${body.slice(0, 200)}` : ''}`);
+  }
+}
+
 /** The Live Client's TLS certificate did not chain to Riot's root CA. */
 export class LoLCertificateError extends Error {
   constructor(cause: Error) {
@@ -79,17 +86,29 @@ export class LoLClient {
     return { gameTime: data.gameTime, gameMode: data.gameMode, mapName: data.mapName };
   }
 
-  async getEvents(sinceEventId = 0): Promise<LoLEvent[]> {
-    const res = await this.get(`/liveclientdata/eventdata?eventNumber=${sinceEventId}`);
+  /**
+   * Every event of the current game so far: the caller skips the ones it has
+   * seen by EventID. No query parameter is sent: the documented API has none
+   * we can rely on, and a wrong one can make every request fail.
+   */
+  async getEvents(): Promise<LoLEvent[]> {
+    const res = await this.get('/liveclientdata/eventdata');
     if (res.status === 404) throw new LoLNotInGameError();
-    // Real Live Client returns 400 when events aren't ready yet (loading screen)
-    // or when eventNumber is ahead of the latest EventID. Treat as "no new events".
-    if (res.status === 400) return [];
+    // The Live Client answers 400 while events aren't ready (loading screen).
+    if (res.status === 400) throw new LoLEventsNotReadyError(res.body);
     if (res.status < 200 || res.status >= 300) {
       throw new Error(`eventdata HTTP ${res.status}${res.body ? `: ${res.body.slice(0, 200)}` : ''}`);
     }
     const data = JSON.parse(res.body) as GameEventData;
     return Array.isArray(data.Events) ? data.Events : [];
+  }
+
+  /** The Riot ID of the player on this machine, or null if the game doesn't say yet. */
+  async getActivePlayerName(): Promise<string | null> {
+    const res = await this.get('/liveclientdata/activeplayername');
+    if (res.status < 200 || res.status >= 300) return null;
+    const name = JSON.parse(res.body) as unknown;
+    return typeof name === 'string' && name ? name : null;
   }
 
   async isInGame(): Promise<boolean> {

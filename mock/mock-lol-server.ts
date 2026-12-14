@@ -13,6 +13,9 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 // After +20s the server returns 404 like the real client after game exit.
 
 const PORT = Number(process.env.MOCK_LOL_PORT ?? 2998);
+// e.g. MOCK_LOL_MODE=ARAM or CHERRY (Arena) to test other modes.
+const GAME_MODE = process.env.MOCK_LOL_MODE ?? 'CLASSIC';
+const ACTIVE_PLAYER = 'MockPlayer#MOCK';
 const startedAt = Date.now();
 
 interface MockEvent {
@@ -24,14 +27,14 @@ interface MockEvent {
 
 function buildTimeline(): MockEvent[] {
   return [
-    { EventID: 1, EventName: 'GameStart', EventTime: 0 },
-    { EventID: 2, EventName: 'FirstBlood', EventTime: 8, KillerName: 'MockPlayer', VictimName: 'EnemyMid', Assisters: [] },
-    { EventID: 3, EventName: 'ChampionKill', EventTime: 15, KillerName: 'MockPlayer', VictimName: 'EnemyADC', Assisters: ['AllySupport'] },
-    { EventID: 4, EventName: 'DragonKill', EventTime: 25, KillerName: 'MockPlayer', DragonType: 'Infernal' },
-    { EventID: 5, EventName: 'TurretKilled', EventTime: 35, KillerName: 'MockPlayer', TurretKilled: 'Turret_T2_L_MID_PN' },
-    { EventID: 6, EventName: 'MultiKill', EventTime: 45, KillerName: 'MockPlayer', KillStreak: 2 },
-    { EventID: 7, EventName: 'BaronKill', EventTime: 55, KillerName: 'MockPlayer' },
-    { EventID: 8, EventName: 'GameEnd', EventTime: 65, Result: 'Win' },
+    { EventID: 0, EventName: 'GameStart', EventTime: 0 },
+    { EventID: 1, EventName: 'FirstBlood', EventTime: 8, KillerName: 'MockPlayer', VictimName: 'EnemyMid', Assisters: [] },
+    { EventID: 2, EventName: 'ChampionKill', EventTime: 15, KillerName: 'MockPlayer', VictimName: 'EnemyADC', Assisters: ['AllySupport'] },
+    { EventID: 3, EventName: 'DragonKill', EventTime: 25, KillerName: 'MockPlayer', DragonType: 'Infernal' },
+    { EventID: 4, EventName: 'TurretKilled', EventTime: 35, KillerName: 'MockPlayer', TurretKilled: 'Turret_T2_L_MID_PN' },
+    { EventID: 5, EventName: 'MultiKill', EventTime: 45, KillerName: 'MockPlayer', KillStreak: 2 },
+    { EventID: 6, EventName: 'BaronKill', EventTime: 55, KillerName: 'MockPlayer' },
+    { EventID: 7, EventName: 'GameEnd', EventTime: 65, Result: 'Win' },
   ];
 }
 
@@ -44,9 +47,10 @@ function elapsed(): number {
   return Date.now() - startedAt;
 }
 
-function visibleEvents(sinceId: number): MockEvent[] {
+// Like the real Live Client: every event so far, starting at EventID 0.
+function visibleEvents(): MockEvent[] {
   const n = Math.min(TIMELINE.length, Math.floor(elapsed() / EVENT_EVERY_MS) + 1);
-  return TIMELINE.slice(0, n).filter((e) => e.EventID > sinceId);
+  return TIMELINE.slice(0, n);
 }
 
 function sendJson(res: ServerResponse, obj: unknown): void {
@@ -65,20 +69,24 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
 
   if (url.pathname === '/liveclientdata/gamestats') {
     const gameTime = Math.floor(elapsed() / 1000);
-    sendJson(res, { gameTime, gameMode: 'CLASSIC', mapName: 'SummonersRift' });
+    sendJson(res, { gameTime, gameMode: GAME_MODE, mapName: 'Map11' });
     return;
   }
 
   if (url.pathname === '/liveclientdata/eventdata') {
-    const since = Number(url.searchParams.get('eventNumber') ?? 0);
-    sendJson(res, { Events: visibleEvents(Number.isNaN(since) ? 0 : since) });
+    sendJson(res, { Events: visibleEvents() });
+    return;
+  }
+
+  if (url.pathname === '/liveclientdata/activeplayername') {
+    sendJson(res, ACTIVE_PLAYER);
     return;
   }
 
   if (url.pathname === '/liveclientdata/allgamedata') {
     sendJson(res, {
-      gameData: { gameTime: Math.floor(elapsed() / 1000), gameMode: 'CLASSIC' },
-      events: { Events: visibleEvents(0) },
+      gameData: { gameTime: Math.floor(elapsed() / 1000), gameMode: GAME_MODE },
+      events: { Events: visibleEvents() },
     });
     return;
   }
