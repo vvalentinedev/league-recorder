@@ -109,8 +109,10 @@ describe('match outcome', () => {
     expect(outcomeLabel({ result: 'win', placement: null })).toEqual({ text: 'Victory', tone: 'win' });
     expect(outcomeLabel({ result: 'loss', placement: null })).toEqual({ text: 'Defeat', tone: 'loss' });
     expect(outcomeLabel({ result: 'remake', placement: null })).toEqual({ text: 'Remake', tone: 'neutral' });
+    // Arena: the game decides what counts as a win (top 3 of 6 teams, as of this writing).
     expect(outcomeLabel({ result: 'win', placement: 3 })).toEqual({ text: '3rd', tone: 'win' });
-    expect(outcomeLabel({ result: 'loss', placement: 7 })).toEqual({ text: '7th', tone: 'loss' });
+    expect(outcomeLabel({ result: 'loss', placement: 4 })).toEqual({ text: '4th', tone: 'loss' });
+    expect(outcomeLabel({ result: null, placement: 2 })).toEqual({ text: '2nd', tone: 'neutral' });
     expect(outcomeLabel({ result: null, placement: null })).toBeNull();
     expect([1, 2, 3, 4, 11, 12, 13, 21].map(ordinal)).toEqual(['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st']);
   });

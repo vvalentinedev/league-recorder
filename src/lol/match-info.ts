@@ -26,14 +26,18 @@ const QUEUE_NAMES: Record<number, string> = {
   1400: 'Ultimate Spellbook',
   1700: 'Arena',
   1710: 'Arena',
+  1740: 'Arena',
+  1750: 'Arena',
   1900: 'URF',
   2400: 'ARAM: Mayhem',
+  3140: 'Practice Tool',
 };
 
 /** Live Client gameMode values, for when the queue isn't known. */
 const MODE_NAMES: Record<string, string> = {
   CLASSIC: "Summoner's Rift",
   ARAM: 'ARAM',
+  KIWI: 'ARAM: Mayhem',
   CHERRY: 'Arena',
   URF: 'URF',
   ARURF: 'ARURF',
@@ -68,9 +72,13 @@ export function championKeyFromRaw(raw: unknown): string | null {
 // A game ended by remake is over before this: no surrender or nexus falls this early.
 const REMAKE_BEFORE_SEC = 240;
 
+/** Modes with nothing to win: no outcome is shown for them. */
+const UNSCORED_MODES = new Set(['PRACTICETOOL', 'TUTORIAL']);
+
 /** The outcome the Live Client's GameEnd event gives (Arena's placement isn't in it). */
 export function resultFromGameEnd(e: LoLEvent, gameMode: string | undefined): MatchResult | null {
   if (e.EventName !== 'GameEnd') return null;
+  if (gameMode && UNSCORED_MODES.has(gameMode)) return null;
   if (gameMode !== 'CHERRY' && typeof e.EventTime === 'number' && e.EventTime < REMAKE_BEFORE_SEC) return 'remake';
   if (e['Result'] === 'Win') return 'win';
   if (e['Result'] === 'Lose') return 'loss';
@@ -144,8 +152,11 @@ export function findClientMatch(history: unknown, gameId: number): ClientMatch |
   const p = Array.isArray(g.participants) ? rec(g.participants[0]) : null;
   const stats = rec(p?.stats);
   const gameMode = typeof g.gameMode === 'string' ? g.gameMode : null;
+  // Practice Tool, and games aborted for too few players, report win: false.
+  const scored = !(gameMode && UNSCORED_MODES.has(gameMode)) && !String(g.endOfGameResult ?? '').startsWith('Abort');
   let result: MatchResult | null = null;
-  if (stats?.gameEndedInEarlySurrender === true) result = 'remake';
+  if (!scored) result = null;
+  else if (stats?.gameEndedInEarlySurrender === true) result = 'remake';
   else if (stats?.win === true) result = 'win';
   else if (stats?.win === false) result = 'loss';
   const place = num(stats?.subteamPlacement) ?? num(stats?.placement);

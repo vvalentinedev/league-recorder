@@ -130,9 +130,11 @@ export function ordinal(n: number): string {
   return `${n}${['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
 }
 
-/** How a match ended, for a badge: Arena shows the placement (top 4 counts as a win). */
+/** How a match ended, for a badge: Arena shows the placement, colored by whether the game counts it as a win. */
 export function outcomeLabel(m: Pick<MatchSummary, 'result' | 'placement'>): { text: string; tone: 'win' | 'loss' | 'neutral' } | null {
-  if (m.placement !== null) return { text: ordinal(m.placement), tone: m.placement <= 4 ? 'win' : 'loss' };
+  if (m.placement !== null) {
+    return { text: ordinal(m.placement), tone: m.result === 'win' ? 'win' : m.result === 'loss' ? 'loss' : 'neutral' };
+  }
   if (m.result === 'win') return { text: 'Victory', tone: 'win' };
   if (m.result === 'loss') return { text: 'Defeat', tone: 'loss' };
   if (m.result === 'remake') return { text: 'Remake', tone: 'neutral' };

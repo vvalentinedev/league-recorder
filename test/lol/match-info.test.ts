@@ -17,6 +17,11 @@ describe('modeLabel', () => {
     expect(modeLabel({ gameMode: 'CLASSIC' })).toBe("Summoner's Rift");
     expect(modeLabel({ gameMode: 'ARAM' })).toBe('ARAM');
     expect(modeLabel({ gameMode: 'CHERRY' })).toBe('Arena');
+    // As the League client reports them (December 2026).
+    expect(modeLabel({ queueId: 2400, gameMode: 'KIWI' })).toBe('ARAM: Mayhem');
+    expect(modeLabel({ gameMode: 'KIWI' })).toBe('ARAM: Mayhem');
+    expect(modeLabel({ queueId: 1750, gameMode: 'CHERRY' })).toBe('Arena');
+    expect(modeLabel({ queueId: 3140, gameMode: 'PRACTICETOOL' })).toBe('Practice Tool');
     expect(modeLabel({ queueId: 99999, gameMode: 'NEWMODE' })).toBe('Newmode');
     expect(modeLabel({})).toBeNull();
   });
@@ -40,6 +45,9 @@ describe('resultFromGameEnd', () => {
   it('calls a game over in under 4 minutes a remake, except in Arena', () => {
     expect(resultFromGameEnd(end('Lose', 190), 'CLASSIC')).toBe('remake');
     expect(resultFromGameEnd(end('Win', 190), 'CHERRY')).toBe('win');
+  });
+  it('gives Practice Tool no outcome', () => {
+    expect(resultFromGameEnd(end('Lose', 30), 'PRACTICETOOL')).toBeNull();
   });
   it('ignores other events', () => {
     expect(resultFromGameEnd({ EventID: 1, EventName: 'ChampionKill', EventTime: 5 }, 'ARAM')).toBeNull();
@@ -88,10 +96,16 @@ describe('findClientMatch', () => {
   });
   it('reads the Arena placement', () => {
     const m = findClientMatch(
-      history({ gameId: 7, gameMode: 'CHERRY', queueId: 1700, participants: [{ stats: { win: true, subteamPlacement: 2 } }] }),
+      history({ gameId: 7, gameMode: 'CHERRY', queueId: 1750, participants: [{ stats: { win: false, subteamPlacement: 4 } }] }),
       7,
     );
-    expect(m).toMatchObject({ result: 'win', placement: 2 });
+    expect(m).toMatchObject({ result: 'loss', placement: 4 });
+  });
+  it('gives practice and aborted games no outcome (the client says win: false)', () => {
+    const practice = history({ gameId: 7, gameMode: 'PRACTICETOOL', queueId: 3140, participants: [{ stats: { win: false } }] });
+    expect(findClientMatch(practice, 7)?.result).toBeNull();
+    const aborted = history({ gameId: 7, gameMode: 'KIWI', endOfGameResult: 'Abort_TooFewPlayers', participants: [{ stats: { win: false } }] });
+    expect(findClientMatch(aborted, 7)?.result).toBeNull();
   });
   it('is null for a game not in the history, or a malformed answer', () => {
     expect(findClientMatch(history({ gameId: 8 }), 7)).toBeNull();
