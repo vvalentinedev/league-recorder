@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <!-- Videos come only from the lr-media:// protocol, which serves session videos and nothing else. -->
+    <!-- Videos and clip thumbnails come only from the lr-media:// protocol, which serves those files and nothing else. -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src lr-media:"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: lr-media:; media-src lr-media:"
     />
     <title>League Recorder</title>
   </head>

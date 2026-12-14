@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { LibrarySession, RecorderApi, StorageInfo } from '../../gui/protocol.js';
+import type { ShortcutMap } from '../../shortcuts.js';
 import { errorMessage, type BackendView } from '../backend';
+import { EditableTitle } from '../components/EditableTitle';
 import { expiryLabel, formatBytes, formatClock, formatDay, formatTime, plural } from '../format';
 import { BookmarkIcon, FolderIcon, RefreshIcon } from '../icons';
 import { Player } from './Player';
@@ -13,7 +15,14 @@ const FILTERS: [Filter, string][] = [
   ['unkept', 'Not kept'],
 ];
 
-export function Recordings({ api, backend }: { api: RecorderApi; backend: BackendView }) {
+interface Props {
+  api: RecorderApi;
+  backend: BackendView;
+  shortcuts: ShortcutMap;
+  onOpenClips: () => void;
+}
+
+export function Recordings({ api, backend, shortcuts, onOpenClips }: Props) {
   const [sessions, setSessions] = useState<LibrarySession[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
@@ -58,6 +67,16 @@ export function Recordings({ api, backend }: { api: RecorderApi; backend: Backen
     }
   };
 
+  const rename = async (s: LibrarySession, title: string) => {
+    try {
+      replace(await api.renameSession(s.id, title));
+      setError(null);
+    } catch (err) {
+      setError(errorMessage(err));
+      throw err;
+    }
+  };
+
   return (
     <div className="recordings">
       <aside className="list-pane">
@@ -90,6 +109,7 @@ export function Recordings({ api, backend }: { api: RecorderApi; backend: Backen
               selected={selected?.id === s.id}
               onSelect={() => setSelectedId(s.id)}
               onToggleKept={() => void toggleKept(s)}
+              onRename={(title) => rename(s, title)}
             />
           ))}
         </ul>
@@ -109,7 +129,9 @@ export function Recordings({ api, backend }: { api: RecorderApi; backend: Backen
             api={api}
             summary={selected}
             markerTick={backend.markerTick}
-            onKeptChange={replace}
+            shortcuts={shortcuts}
+            onChange={replace}
+            onOpenClips={onOpenClips}
             onDeleted={() => {
               setSelectedId(null);
               refresh();
@@ -152,19 +174,30 @@ function SessionRow({
   selected,
   onSelect,
   onToggleKept,
+  onRename,
 }: {
   session: LibrarySession;
   selected: boolean;
   onSelect: () => void;
   onToggleKept: () => void;
+  onRename: (title: string) => Promise<void>;
 }) {
   const expiry = s.expiresAt ? expiryLabel(s.expiresAt) : null;
+  const when = `${formatDay(s.startedAt)} ${formatTime(s.startedAt)}`;
   return (
     <li className={selected ? 'session-row selected' : 'session-row'} onClick={onSelect}>
       <div className="row-main">
         <div className="row-title">
-          <span>{formatDay(s.startedAt)}</span>
-          <span className="muted">{formatTime(s.startedAt)}</span>
+          <EditableTitle value={s.title ?? ''} placeholder={when} onRename={onRename}>
+            {s.title ? (
+              <span className="row-name">{s.title}</span>
+            ) : (
+              <>
+                <span>{formatDay(s.startedAt)}</span> <span className="muted">{formatTime(s.startedAt)}</span>
+              </>
+            )}
+          </EditableTitle>
+          {s.title && <span className="muted row-when">{when}</span>}
         </div>
         <div className="row-meta">
           {s.status === 'recording' && <span className="tag recording">Recording</span>}

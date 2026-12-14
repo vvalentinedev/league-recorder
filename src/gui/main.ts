@@ -10,15 +10,20 @@ import {
   listSessions,
   sessionDir,
   setKept,
+  setTitle,
   type LibraryOptions,
 } from '../core/media/library.js';
+import { CLIP_VIDEO, clipDir, deleteClip, getClip, listClips, renameClip } from '../core/media/clips.js';
+import { FFMPEG_VERSION, ffmpegExeIn, installFfmpeg, isFfmpegInstalled } from '../core/media/ffmpeg.js';
+import type { DownloadProgress } from '../download.js';
+import { Clipper } from './clipper.js';
 import { GB, planCleanup, type StoragePolicy } from '../core/media/storage.js';
 import type { DiskSpaceReader } from '../core/media/housekeeping.js';
 import { Housekeeper, gb } from './housekeeper.js';
-import type { GameCaptureStatus, LibraryChange, ObsSetupStatus, SetupProgress } from './protocol.js';
+import type { ClipProgress, GameCaptureStatus, LibraryChange, ObsSetupStatus, SetupProgress } from './protocol.js';
 import { BackendService, type ServiceGuiEvent } from './service.js';
 import { defaultGuiSettings, loadGuiSettings, saveGuiSettings, type GuiSettings } from './settings.js';
-import { APP, localDataDir, logsDir, obsDir, PROFILE_ENV, userDataDir } from '../app-paths.js';
+import { APP, ffmpegDir, localDataDir, logsDir, obsDir, PROFILE_ENV, userDataDir } from '../app-paths.js';
 import { OBS_VERSION, installObs, isObsInstalled } from '../obs/install.js';
 import { defaultPassword, pickPort, prepareObsHome, vendorObsDir } from '../obs/manager.js';
 import {
@@ -31,7 +36,7 @@ import {
   taskInstall,
 } from '../obs/elevated.js';
 import { startFileLog } from './file-log.js';
-import { mergeRendererSettings } from './ipc-validate.js';
+import { CreateClipSchema, TitleSchema, mergeRendererSettings, parseArg } from './ipc-validate.js';
 import { handleMediaProtocol, registerMediaScheme } from './media-protocol.js';
 
 /** Windows ties notifications to this id; the Start menu shortcut carries the same one. */
@@ -104,6 +109,10 @@ function resolveDir(raw: string): string {
 
 function resolveOutDir(): string {
   return resolveDir(settings?.outDir ?? './recordings');
+}
+
+function resolveClipsDir(): string {
+  return resolveDir(settings?.clipsDir ?? './clips');
 }
 
 async function createWindow(): Promise<BrowserWindow> {
@@ -437,6 +446,7 @@ async function changeGameCapture(enabled: boolean): Promise<GameCaptureStatus> {
 async function quitApp(): Promise<void> {
   quitting = true;
   housekeeper.stop();
+  await clipper.cancelAll().catch(() => undefined);
   await service.stop().catch(() => undefined);
   app.quit();
 }
@@ -446,7 +456,51 @@ function libraryOptions(): LibraryOptions {
     recordingsDir: resolveOutDir(),
     maxAgeHours: settings?.maxAgeHours ?? 48,
     activeId: service.activeSessionId(),
+    // Defined below; only called after boot.
+    busyIds: clipper.busySessions(),
   };
+}
+
+let ffmpegInstall: Promise<string> | null = null;
+const ffmpegListeners = new Set<(p: DownloadProgress) => void>();
+
+/** ffmpeg's path, downloading it the first time (once, however many clips are waiting). */
+function ensureFfmpeg(onProgress: (p: DownloadProgress) => void): Promise<string> {
+  if (!ffmpegInstall && isFfmpegInstalled(ffmpegDir())) return Promise.resolve(ffmpegExeIn(ffmpegDir()));
+  ffmpegListeners.add(onProgress);
+  ffmpegInstall ??= (async () => {
+    service.emitEvent({ kind: 'log', message: `[clips] downloading ffmpeg ${FFMPEG_VERSION} (about 30 MB) to ${ffmpegDir()}`, at: new Date().toISOString() });
+    try {
+      return await installFfmpeg(ffmpegDir(), { onProgress: (p) => ffmpegListeners.forEach((l) => l(p)) });
+    } finally {
+      ffmpegInstall = null;
+    }
+  })();
+  return ffmpegInstall.finally(() => ffmpegListeners.delete(onProgress));
+}
+
+/** Goes to the window only, like OBS setup progress. */
+function sendClipProgress(data: ClipProgress): void {
+  win?.webContents.send('recorder:event', {
+    kind: 'clip',
+    message: `clip ${data.id}: ${data.phase}`,
+    at: new Date().toISOString(),
+    data,
+  } satisfies ServiceGuiEvent);
+}
+
+const clipper = new Clipper({
+  clipsOptions: () => ({ clipsDir: resolveClipsDir() }),
+  libraryOptions,
+  ensureFfmpeg,
+  emit: (e) => service.emitEvent(e),
+  progress: sendClipProgress,
+});
+
+async function confirm(e: Electron.IpcMainInvokeEvent, options: Electron.MessageBoxOptions): Promise<boolean> {
+  const parent = BrowserWindow.fromWebContents(e.sender);
+  const choice = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+  return choice.response === 0;
 }
 
 function policyOf(s: Pick<GuiSettings, 'maxAgeHours' | 'maxStorageGb'>): StoragePolicy {
@@ -519,6 +573,7 @@ function setupIpc(): void {
     // Only dashboard-editable fields are accepted; obsExe & co. stay as they are.
     const merged = mergeRendererSettings(settings, next);
     merged.outDir = resolveDir(merged.outDir);
+    merged.clipsDir = resolveDir(merged.clipsDir);
     if (!(await confirmNewLimits(merged, BrowserWindow.fromWebContents(e.sender)))) {
       throw new Error('Not saved: no recordings were deleted.');
     }
@@ -550,6 +605,7 @@ function setupIpc(): void {
   ipcMain.handle('library:delete', async (e, id: unknown) => {
     const opts = libraryOptions();
     sessionDir(opts.recordingsDir, id); // validate before asking
+    if (opts.busyIds?.has(id as string)) throw new Error('A clip is being made from this recording: delete it once the clip is done.');
     const parent = BrowserWindow.fromWebContents(e.sender);
     const options: Electron.MessageBoxOptions = {
       type: 'warning',
@@ -572,14 +628,63 @@ function setupIpc(): void {
     const err = await shell.openPath(dir);
     if (err) throw new Error(err);
   });
+  ipcMain.handle('library:rename', (_e, id: unknown, title: unknown) => setTitle(libraryOptions(), id, parseArg(TitleSchema, title)));
+  ipcMain.handle('clips:list', () => listClips(clipper.options()));
+  ipcMain.handle('clips:get', (_e, id: unknown) => getClip(clipper.options(), id));
+  ipcMain.handle('clips:jobs', () => clipper.progress());
+  ipcMain.handle('clips:create', (_e, req: unknown) => clipper.create(parseArg(CreateClipSchema, req)));
+  ipcMain.handle('clips:rename', (_e, id: unknown, title: unknown) => renameClip(clipper.options(), id, parseArg(TitleSchema, title)));
+  ipcMain.handle('clips:delete', async (e, id: unknown) => {
+    const opts = clipper.options();
+    clipDir(opts.clipsDir, id); // validate before asking
+    if (clipper.activeIds().has(id as string)) {
+      const ok = await confirm(e, {
+        type: 'question',
+        buttons: ['Stop making it', 'Keep going'],
+        defaultId: 1,
+        cancelId: 1,
+        title: 'Cancel clip',
+        message: 'This clip is still being made. Stop and discard it?',
+      });
+      return ok && clipper.cancel(id as string);
+    }
+    const ok = await confirm(e, {
+      type: 'warning',
+      buttons: ['Delete', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+      title: 'Delete clip',
+      message: 'Delete this clip?',
+      detail: 'The clip video is removed from disk. This cannot be undone.',
+    });
+    if (!ok) return false;
+    await deleteClip(opts, id);
+    return true;
+  });
+  ipcMain.handle('clips:reveal', async (_e, id: unknown) => {
+    const dir = clipDir(resolveClipsDir(), id);
+    const video = join(dir, CLIP_VIDEO);
+    // Select the video in Explorer (never open it: openPath would play it); a clip without one opens its folder.
+    if (existsSync(video)) shell.showItemInFolder(video);
+    else {
+      const err = await shell.openPath(dir);
+      if (err) throw new Error(err);
+    }
+  });
+  ipcMain.handle('folder:openClips', async () => {
+    const dir = resolveClipsDir();
+    await mkdir(dir, { recursive: true });
+    return shell.openPath(dir);
+  });
   ipcMain.handle('capture:status', () => gameCaptureStatus());
   ipcMain.handle('capture:set', (_e, enabled: unknown) => setGameCapture(keptArg.parse(enabled)));
   ipcMain.handle('library:storage', () => housekeeper.latest() ?? housekeeper.check());
-  ipcMain.handle('dialog:pickFolder', async (e, current: unknown) => {
+  ipcMain.handle('dialog:pickFolder', async (e, current: unknown, purpose: unknown) => {
     const parent = BrowserWindow.fromWebContents(e.sender);
+    const clips = purpose === 'clips';
     const options: Electron.OpenDialogOptions = {
-      title: 'Choose where to save recordings',
-      defaultPath: typeof current === 'string' && isAbsolute(current) ? current : resolveOutDir(),
+      title: clips ? 'Choose where to save clips' : 'Choose where to save recordings',
+      defaultPath: typeof current === 'string' && isAbsolute(current) ? current : clips ? resolveClipsDir() : resolveOutDir(),
       properties: ['openDirectory', 'createDirectory'],
     };
     const r = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
@@ -625,15 +730,19 @@ async function boot(): Promise<void> {
   const firstRun = !existsSync(settingsPath());
   settings = await loadGuiSettings(
     settingsPath(),
-    defaultGuiSettings({ outDir: join(app.getPath('videos'), APP.displayName) }),
+    defaultGuiSettings({
+      outDir: join(app.getPath('videos'), APP.displayName),
+      clipsDir: join(app.getPath('videos'), `${APP.displayName} Clips`),
+    }),
   );
   if (!isAbsolute(settings.outDir)) settings.outDir = resolve(findAppRoot(), settings.outDir);
+  if (!isAbsolute(settings.clipsDir)) settings.clipsDir = resolve(findAppRoot(), settings.clipsDir);
   // First run: the welcome wizard opens, and watching waits until it's finished.
   if (firstRun) settings.setupDone = false;
   if (firstRun) await saveGuiSettings(settingsPath(), settings).catch(() => undefined);
   await applyLoginItem();
   syncStartMenuShortcut(firstRun);
-  handleMediaProtocol(resolveOutDir);
+  handleMediaProtocol({ recordingsDir: resolveOutDir, clipsDir: resolveClipsDir });
   setupIpc();
   await setupTray();
   service.onEvent((e) => {

@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { currentMarkerIndex, expiryLabel, formatBytes, formatClock, formatDay, markerInfo, plural } from '../../src/renderer/format.js';
+import {
+  currentMarkerIndex,
+  expiryLabel,
+  formatBytes,
+  formatClock,
+  formatClockPrecise,
+  formatDay,
+  markerInfo,
+  plural,
+  suggestClipTitle,
+} from '../../src/renderer/format.js';
 
 describe('formatClock', () => {
   it.each([
@@ -67,5 +77,26 @@ describe('markers', () => {
     expect(currentMarkerIndex(ms, 19.9)).toBe(1);
     expect(currentMarkerIndex(ms, 25)).toBe(1);
     expect(currentMarkerIndex(ms, 100)).toBe(2);
+  });
+});
+
+describe('formatClockPrecise', () => {
+  it('shows tenths of a second', () => {
+    expect(formatClockPrecise(75.34)).toBe('1:15.3');
+    expect(formatClockPrecise(59.96)).toBe('1:00.0');
+    expect(formatClockPrecise(3725)).toBe('1:02:05.0');
+    expect(formatClockPrecise(null)).toBe('–:––.–');
+  });
+});
+
+describe('suggestClipTitle', () => {
+  const m = (type: string) => ({ type });
+  it('names a clip after its two most telling events', () => {
+    expect(suggestClipTitle([m('ChampionKill'), m('BaronKill'), m('ChampionKill'), m('MultiKill')], 0)).toBe('Multikill + Baron');
+    expect(suggestClipTitle([m('ChampionKill'), m('ChampionKill'), m('TurretKilled')], 0)).toBe('2× Kill + Turret');
+  });
+  it('falls back to where the clip starts', () => {
+    expect(suggestClipTitle([m('GameStart')], 1394)).toBe('Clip at 23:14');
+    expect(suggestClipTitle([], 5)).toBe('Clip at 0:05');
   });
 });

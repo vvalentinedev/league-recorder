@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { RecorderApi, ServiceGuiEvent, ServiceState, SetupProgress, StorageInfo } from '../gui/protocol.js';
+import type { ClipProgress, RecorderApi, ServiceGuiEvent, ServiceState, SetupProgress, StorageInfo } from '../gui/protocol.js';
 
 declare global {
   interface Window {
@@ -21,6 +21,10 @@ export interface BackendView {
   libraryTick: number;
   /** Bumps on every live marker. */
   markerTick: number;
+  /** Clips being made, by id. */
+  clipJobs: Record<string, ClipProgress>;
+  /** Bumps when a clip is queued, finished, failed or cancelled: refetch the clips. */
+  clipsTick: number;
   bootError: string | null;
 }
 
@@ -33,6 +37,8 @@ export function useBackend(api: RecorderApi): BackendView {
   const [logs, setLogs] = useState<ServiceGuiEvent[]>([]);
   const [libraryTick, setLibraryTick] = useState(0);
   const [markerTick, setMarkerTick] = useState(0);
+  const [clipJobs, setClipJobs] = useState<Record<string, ClipProgress>>({});
+  const [clipsTick, setClipsTick] = useState(0);
   const [bootError, setBootError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -47,6 +53,18 @@ export function useBackend(api: RecorderApi): BackendView {
         setSetup(p.phase === 'done' ? null : p);
         return;
       }
+      if (e.kind === 'clip') {
+        const p = e.data as ClipProgress;
+        const over = p.phase === 'done' || p.phase === 'failed' || p.phase === 'cancelled';
+        setClipJobs((prev) => {
+          const next = { ...prev };
+          if (over) delete next[p.id];
+          else next[p.id] = p;
+          return next;
+        });
+        if (over || p.phase === 'queued') setClipsTick((t) => t + 1);
+        return;
+      }
       if (e.kind === 'storage') {
         if (e.data) setStorage(e.data as StorageInfo);
         return;
@@ -55,11 +73,12 @@ export function useBackend(api: RecorderApi): BackendView {
       if (e.kind === 'marker') setMarkerTick((t) => t + 1);
       setLogs((prev) => (prev.length >= MAX_LOGS ? [...prev.slice(-MAX_LOGS + 1), e] : [...prev, e]));
     });
-    Promise.all([api.getState(), api.getLogs(), api.getStorage()])
-      .then(([s, l, st]) => {
+    Promise.all([api.getState(), api.getLogs(), api.getStorage(), api.getClipJobs()])
+      .then(([s, l, st, jobs]) => {
         if (!alive) return;
         setState(s);
         setStorage((prev) => prev ?? st);
+        setClipJobs((prev) => ({ ...Object.fromEntries(jobs.map((j) => [j.id, j])), ...prev }));
         setLogs(l.filter((e) => e.kind !== 'state' && e.kind !== 'storage').slice(-MAX_LOGS));
       })
       .catch((err: Error) => alive && setBootError(err.message));
@@ -69,7 +88,7 @@ export function useBackend(api: RecorderApi): BackendView {
     };
   }, [api]);
 
-  return { state, storage, setup, logs, libraryTick, markerTick, bootError };
+  return { state, storage, setup, logs, libraryTick, markerTick, clipJobs, clipsTick, bootError };
 }
 
 export function errorMessage(err: unknown): string {

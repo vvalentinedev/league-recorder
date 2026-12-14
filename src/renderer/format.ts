@@ -97,3 +97,27 @@ export function currentMarkerIndex(markers: readonly { videoTimeSec: number }[],
   }
   return idx;
 }
+
+/** 75.34 → "1:15.3": clip edges need tenths of a second. */
+export function formatClockPrecise(totalSec: number | null | undefined): string {
+  if (totalSec === null || totalSec === undefined || !Number.isFinite(totalSec)) return '–:––.–';
+  const tenths = Math.round(Math.max(0, totalSec) * 10);
+  return `${formatClock(Math.floor(tenths / 10))}.${tenths % 10}`;
+}
+
+/** Most telling first; game start and end don't name a clip. */
+const TITLE_ORDER = ['Ace', 'MultiKill', 'FirstBlood', 'BaronKill', 'DragonKill', 'HeraldKill', 'ChampionKill', 'InhibKilled', 'TurretKilled', 'Manual'];
+
+/** A name for a clip from the markers inside it: "Multikill + 3× Kill", else "Clip at 23:14". */
+export function suggestClipTitle(markers: readonly { type: string }[], startSec: number): string {
+  const counts = new Map<string, number>();
+  for (const m of markers) counts.set(m.type, (counts.get(m.type) ?? 0) + 1);
+  const parts = TITLE_ORDER.filter((t) => counts.has(t))
+    .slice(0, 2)
+    .map((t) => {
+      const n = counts.get(t)!;
+      const { label } = markerInfo(t);
+      return n > 1 ? `${n}× ${label}` : label;
+    });
+  return parts.length ? parts.join(' + ') : `Clip at ${formatClock(startSec)}`;
+}

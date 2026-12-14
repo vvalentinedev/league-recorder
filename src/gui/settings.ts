@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { DEFAULT_SHORTCUTS, sanitizeShortcuts } from '../shortcuts.js';
 import type { SettingsData } from './protocol.js';
 
 export type GuiSettings = SettingsData;
@@ -28,6 +29,8 @@ export function defaultGuiSettings(overrides: Partial<GuiSettings> = {}): GuiSet
     autoStartWatching: true,
     maxAgeHours: 48,
     maxStorageGb: 50,
+    clipsDir: './clips',
+    shortcuts: { ...DEFAULT_SHORTCUTS },
     ...overrides,
   };
 }
@@ -58,6 +61,8 @@ function sanitize(raw: Partial<GuiSettings>, d: GuiSettings = defaultGuiSettings
     trayHintShown: Boolean(raw.trayHintShown),
     // Settings saved before the wizard existed: that install is already set up.
     setupDone: raw.setupDone === undefined ? true : Boolean(raw.setupDone),
+    clipsDir: typeof raw.clipsDir === 'string' && raw.clipsDir ? raw.clipsDir : d.clipsDir,
+    shortcuts: sanitizeShortcuts(raw.shortcuts),
   };
 }
 

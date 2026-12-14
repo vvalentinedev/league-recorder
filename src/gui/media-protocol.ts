@@ -1,12 +1,15 @@
-// lr-media:// — serves session videos to the renderer with range requests
-// (seeking). URLs name a session id, never a path:
+// lr-media:// — serves videos (and clip thumbnails) to the renderer with range
+// requests (seeking). URLs name an id, never a path:
 //   lr-media://session/<id>/video
-// so the renderer can only reach video files inside session folders.
+//   lr-media://clip/<id>/video
+//   lr-media://clip/<id>/thumb
+// so the renderer can only reach those files inside session and clip folders.
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import { extname } from 'node:path';
+import { extname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { protocol } from 'electron';
+import { CLIP_THUMB, CLIP_VIDEO, clipDir } from '../core/media/clips.js';
 import { findSessionVideo, sessionDir } from '../core/media/library.js';
 import { parseRange } from '../core/media/range.js';
 
@@ -25,27 +28,41 @@ const MIME: Record<string, string> = {
   '.mov': 'video/mp4',
   '.mkv': 'video/webm',
   '.webm': 'video/webm',
+  '.jpg': 'image/jpeg',
 };
 
 function text(status: number, body: string): Response {
   return new Response(body, { status, headers: { 'Content-Type': 'text/plain' } });
 }
 
-export function handleMediaProtocol(recordingsDir: () => string): void {
+export interface MediaDirs {
+  recordingsDir(): string;
+  clipsDir(): string;
+}
+
+/** The file a media URL names, or null. Throws on a malformed id. */
+async function resolveFile(host: string, id: string, what: string, dirs: MediaDirs): Promise<string | null> {
+  if (host === 'session' && what === 'video') return findSessionVideo(sessionDir(dirs.recordingsDir(), id));
+  if (host === 'clip' && what === 'video') return join(clipDir(dirs.clipsDir(), id), CLIP_VIDEO);
+  if (host === 'clip' && what === 'thumb') return join(clipDir(dirs.clipsDir(), id), CLIP_THUMB);
+  return null;
+}
+
+export function handleMediaProtocol(dirs: MediaDirs): void {
   protocol.handle(MEDIA_SCHEME, async (req) => {
     const url = new URL(req.url);
     const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
-    if (url.hostname !== 'session' || parts.length !== 2 || parts[1] !== 'video') return text(404, 'not found');
+    if (parts.length !== 2) return text(404, 'not found');
 
     let file: string | null;
     try {
-      file = await findSessionVideo(sessionDir(recordingsDir(), parts[0]));
+      file = await resolveFile(url.hostname, parts[0]!, parts[1]!, dirs);
     } catch {
-      return text(400, 'bad session id');
+      return text(400, 'bad id');
     }
-    if (!file) return text(404, 'no video');
+    if (!file) return text(404, 'not found');
     const st = await stat(file).catch(() => null);
-    if (!st?.isFile()) return text(404, 'no video');
+    if (!st?.isFile()) return text(404, 'not found');
 
     const size = st.size;
     const headers: Record<string, string> = {

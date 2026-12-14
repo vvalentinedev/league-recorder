@@ -14,7 +14,7 @@ league-recorder is divided into a background process that manages the recordings
 - **Never lose a match**: after a crash, sessions that were cut off are recovered on the next start. A "Match saved" notification opens the player.
 
 ## Non-goals (v1)
-- Video editing, clipping or exporting highlights.
+- Video editing or exporting highlights. (Cutting a part of a recording into its own clip is in: see Clips in the README.)
 - Cloud upload or sharing.
 - macOS and Linux. Windows only, because of the portable OBS and Vanguard game capture. Mock mode still runs anywhere for development.
 
@@ -392,7 +392,7 @@ Ordered, so every step leaves the app working. "Done when" is the exit check.
 ---
 
 ## Open questions
-- **Clip export (later):** bundling ffmpeg would allow trimming highlights and better thumbnails. Not needed for v1, now that hybrid MP4 removes the remux step.
+- **Clips:** done with ffmpeg downloaded on first use. Open: precise cuts (re-encode the lead-in) if keyframe starts bother people, and thumbnails for recordings too.
 - **Hotkey:** which default key? It must not clash with common League keybinds (e.g. avoid F1–F5, Space, and the QWER/DF/1–7 keys).
 - **Spectator & replays:** the Live Client API is also active while spectating or watching a `.rofl` replay. Record those, skip them, or mark them as such?
 - **Game modes:** record TFT and Arena, or Summoner's Rift and ARAM only? Make it per-queue in Settings?

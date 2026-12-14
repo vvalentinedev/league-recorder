@@ -12,6 +12,8 @@ export interface LibraryOptions {
   maxAgeHours: number;
   /** The session the recorder is writing right now, if any. */
   activeId?: string | null;
+  /** Sessions a clip is being cut from: they can't be deleted until it's done. */
+  busyIds?: ReadonlySet<string>;
   now?: () => Date;
 }
 
@@ -93,6 +95,16 @@ function str(v: unknown): string | null {
   return typeof v === 'string' && v ? v : null;
 }
 
+/** A user-given name: one line, at most 100 characters; empty means none. */
+export function cleanTitle(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const t = Array.from(v, (c) => (c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127 ? ' ' : c))
+    .join('')
+    .trim()
+    .slice(0, 100);
+  return t || null;
+}
+
 async function summarize(dir: string, id: string, meta: Meta, opts: LibraryOptions): Promise<LibrarySession> {
   const startedAt = str(meta.startedAt) ?? new Date((await stat(dir)).mtimeMs).toISOString();
   const endedAt = str(meta.endedAt);
@@ -110,7 +122,19 @@ async function summarize(dir: string, id: string, meta: Meta, opts: LibraryOptio
 
   const markerCount = typeof meta.markerCount === 'number' ? meta.markerCount : (await readMarkers(dir)).length;
 
-  return { id, startedAt, endedAt, durationSec, markerCount, hasVideo: video !== null, videoBytes, kept, expiresAt, status };
+  return {
+    id,
+    title: cleanTitle(meta.title),
+    startedAt,
+    endedAt,
+    durationSec,
+    markerCount,
+    hasVideo: video !== null,
+    videoBytes,
+    kept,
+    expiresAt,
+    status,
+  };
 }
 
 /** All sessions, newest first. Folders without a meta.json are not sessions and are skipped. */
@@ -163,7 +187,7 @@ export async function getSession(opts: LibraryOptions, id: unknown): Promise<Ses
 }
 
 /** Write meta.json via a temp file so a crash never leaves it half-written. */
-async function writeMeta(dir: string, meta: Meta): Promise<void> {
+export async function writeMeta(dir: string, meta: Meta): Promise<void> {
   const tmp = join(dir, 'meta.json.tmp');
   await writeFile(tmp, JSON.stringify(meta, null, 2));
   await rename(tmp, join(dir, 'meta.json'));
@@ -178,9 +202,24 @@ export async function setKept(opts: LibraryOptions, id: unknown, kept: boolean):
   return summarize(dir, id as string, next, opts);
 }
 
+/** Name a session; an empty title removes the name. */
+export async function setTitle(opts: LibraryOptions, id: unknown, title: string): Promise<LibrarySession> {
+  const dir = sessionDir(opts.recordingsDir, id);
+  const meta = await readMeta(dir);
+  if (!meta) throw new LibraryError('Session not found');
+  const { title: _old, ...rest } = meta;
+  const clean = cleanTitle(title);
+  const next = clean ? { ...rest, title: clean } : rest;
+  await writeMeta(dir, next);
+  return summarize(dir, id as string, next, opts);
+}
+
 export async function deleteSession(opts: LibraryOptions, id: unknown): Promise<void> {
   const dir = sessionDir(opts.recordingsDir, id);
   if (id === opts.activeId) throw new LibraryError('This session is still recording');
+  if (typeof id === 'string' && opts.busyIds?.has(id)) {
+    throw new LibraryError('A clip is being made from this recording: delete it once the clip is done');
+  }
   if (!(await readMeta(dir))) throw new LibraryError('Session not found');
   // The player may still hold the video open for a moment; Windows reports EBUSY until it lets go.
   await rm(dir, { recursive: true, maxRetries: 5, retryDelay: 200 });

@@ -2,23 +2,17 @@
 // copies a dev checkout's vendor/obs-portable if there is one, otherwise
 // downloads the pinned release zip and checks its SHA-256 before using it.
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { createWriteStream, existsSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { cp, mkdir, readdir, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { Readable, Transform } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { obsExeIn } from '../app-paths.js';
+import { DownloadError, downloadVerified, type PinnedAsset } from '../download.js';
 
 // 31.1+ ships the dual-signed game-capture hook that works with Vanguard.
 export const OBS_VERSION = '31.1.2';
 
-export interface ObsAsset {
-  url: string;
-  size: number;
-  sha256: string;
-}
+export type ObsAsset = PinnedAsset;
 
 // Digests as published by GitHub for the release assets.
 const RELEASE = `https://github.com/obsproject/obs-studio/releases/download/${OBS_VERSION}`;
@@ -57,30 +51,14 @@ export function isObsInstalled(dir: string): boolean {
 export class ObsInstallError extends Error {}
 
 async function download(asset: ObsAsset, file: string, opts: InstallOptions): Promise<void> {
-  const res = await (opts.fetchImpl ?? fetch)(asset.url);
-  if (!res.ok || !res.body) throw new ObsInstallError(`OBS download failed: HTTP ${res.status} for ${asset.url}`);
-  const hash = createHash('sha256');
-  let received = 0;
-  let lastReport = 0;
-  const meter = new Transform({
-    transform(chunk: Buffer, _enc, done) {
-      hash.update(chunk);
-      received += chunk.length;
-      const t = Date.now();
-      if (t - lastReport > 250) {
-        lastReport = t;
-        opts.onProgress?.({ phase: 'download', receivedBytes: received, totalBytes: asset.size });
-      }
-      done(null, chunk);
-    },
-  });
-  await pipeline(Readable.fromWeb(res.body as import('node:stream/web').ReadableStream), meter, createWriteStream(file));
-  opts.onProgress?.({ phase: 'download', receivedBytes: received, totalBytes: asset.size });
-  const digest = hash.digest('hex');
-  if (received !== asset.size || digest !== asset.sha256) {
-    throw new ObsInstallError(
-      `OBS download is corrupt or not the expected file (got ${received} bytes, sha256 ${digest}; expected ${asset.size}, ${asset.sha256}).`,
-    );
+  try {
+    await downloadVerified(asset, file, {
+      what: 'OBS',
+      fetchImpl: opts.fetchImpl,
+      onProgress: (p) => opts.onProgress?.({ phase: 'download', ...p }),
+    });
+  } catch (err) {
+    throw err instanceof DownloadError ? new ObsInstallError(err.message) : err;
   }
 }
 

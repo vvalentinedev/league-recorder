@@ -97,6 +97,11 @@ export function obsDir(): string {
   return join(localDataDir(), 'obs');
 }
 
+/** ffmpeg, downloaded the first time a clip is made. */
+export function ffmpegDir(): string {
+  return join(localDataDir(), 'ffmpeg');
+}
+
 export function logsDir(): string {
   return join(localDataDir(), 'logs');
 }

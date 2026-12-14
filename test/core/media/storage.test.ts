@@ -18,6 +18,7 @@ const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 3_600_000).toISOStr
 function session(id: string, endedHoursAgo: number, gb: number, extra: Partial<LibrarySession> = {}): LibrarySession {
   return {
     id,
+    title: null,
     startedAt: hoursAgo(endedHoursAgo + 0.5),
     endedAt: hoursAgo(endedHoursAgo),
     durationSec: 1800,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { IpcValidationError, mergeRendererSettings } from '../../src/gui/ipc-validate.js';
+import { CreateClipSchema, IpcValidationError, TitleSchema, mergeRendererSettings, parseArg } from '../../src/gui/ipc-validate.js';
+import { DEFAULT_SHORTCUTS } from '../../src/shortcuts.js';
 import { defaultGuiSettings } from '../../src/gui/settings.js';
 
 const current = { ...defaultGuiSettings(), obsExe: 'C:/safe/obs64.exe' };
@@ -61,5 +62,61 @@ describe('mergeRendererSettings', () => {
   it('rejects non-objects', () => {
     expect(() => mergeRendererSettings(current, null)).toThrow(IpcValidationError);
     expect(() => mergeRendererSettings(current, 'settings')).toThrow(IpcValidationError);
+  });
+});
+
+describe('clips folder and shortcuts', () => {
+  it('keeps the current ones when the dashboard does not send them', () => {
+    const out = mergeRendererSettings({ ...current, clipsDir: 'D:/Clips' }, valid);
+    expect(out.clipsDir).toBe('D:/Clips');
+    expect(out.shortcuts).toEqual(current.shortcuts);
+  });
+
+  it('takes a new clips folder and a full set of valid shortcuts', () => {
+    const shortcuts = { ...DEFAULT_SHORTCUTS, playPause: 'KeyK', clipStart: '' };
+    const out = mergeRendererSettings(current, { ...valid, clipsDir: 'E:/Clips', shortcuts });
+    expect(out).toMatchObject({ clipsDir: 'E:/Clips', shortcuts });
+  });
+
+  it.each([
+    ['an unknown action', { ...DEFAULT_SHORTCUTS, launchMissiles: 'KeyL' }],
+    ['a missing action', { playPause: 'Space' }],
+    ['a malformed combo', { ...DEFAULT_SHORTCUTS, playPause: 'Ctrl+' }],
+  ])('rejects shortcuts with %s', (_label, shortcuts) => {
+    expect(() => mergeRendererSettings(current, { ...valid, shortcuts })).toThrow(IpcValidationError);
+  });
+});
+
+describe('TitleSchema', () => {
+  it('makes one trimmed line of at most 100 characters', () => {
+    expect(TitleSchema.parse('  a\nb\u0007c ')).toBe('a b c');
+    expect(TitleSchema.parse('x'.repeat(150))).toHaveLength(100);
+    expect(TitleSchema.parse('   ')).toBe('');
+    expect(() => TitleSchema.parse(5)).toThrow();
+  });
+});
+
+describe('CreateClipSchema', () => {
+  const req = { sessionId: 's', startSec: 600, endSec: 630, title: 'Baron' };
+  it('accepts a clip request', () => {
+    expect(CreateClipSchema.parse(req)).toEqual(req);
+  });
+  it.each([
+    ['too short', { endSec: 600.5 }],
+    ['backwards', { endSec: 500 }],
+    ['negative', { startSec: -5 }],
+    ['over three hours', { endSec: 600 + 3 * 3600 + 1 }],
+    ['not a number', { startSec: 'x' }],
+    ['infinite', { endSec: Infinity }],
+  ])('rejects one %s', (_label, patch) => {
+    expect(() => CreateClipSchema.parse({ ...req, ...patch })).toThrow();
+  });
+});
+
+describe('parseArg', () => {
+  it('throws a readable IpcValidationError', () => {
+    const req = { sessionId: 's', startSec: 10, endSec: 10.2, title: '' };
+    expect(() => parseArg(CreateClipSchema, req)).toThrow(new IpcValidationError('a clip must be at least 1 second long'));
+    expect(parseArg(TitleSchema, ' ok ')).toBe('ok');
   });
 });

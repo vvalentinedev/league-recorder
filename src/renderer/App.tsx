@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import type { RecorderApi, ServiceState, SetupProgress, StorageInfo } from '../gui/protocol.js';
+import { DEFAULT_SHORTCUTS, sanitizeShortcuts, type ShortcutMap } from '../shortcuts.js';
 import { formatBytes } from './format';
 import { bridge, errorMessage, useBackend } from './backend';
+import { Clips } from './views/Clips';
 import { LogView } from './views/LogView';
 import { Recordings } from './views/Recordings';
 import { SettingsView } from './views/SettingsView';
 import { Welcome } from './views/Welcome';
 
-type View = 'recordings' | 'settings' | 'log';
+type View = 'recordings' | 'clips' | 'settings' | 'log';
 
 export function App() {
   if (!bridge) {
@@ -72,10 +74,14 @@ function Shell({ api }: { api: RecorderApi }) {
   const [hiddenDiskNote, setHiddenDiskNote] = useState<string | null>(null);
   /** null until settings load; false shows the welcome wizard. */
   const [setupDone, setSetupDone] = useState<boolean | null>(null);
+  const [shortcuts, setShortcuts] = useState<ShortcutMap>(DEFAULT_SHORTCUTS);
   useEffect(() => {
     api
       .getSettings()
-      .then((s) => setSetupDone(s.setupDone !== false))
+      .then((s) => {
+        setSetupDone(s.setupDone !== false);
+        setShortcuts(sanitizeShortcuts(s.shortcuts));
+      })
       .catch(() => setSetupDone(true)); // the dashboard shows the error
   }, [api]);
   const disk = diskNote(backend.storage);
@@ -96,6 +102,7 @@ function Shell({ api }: { api: RecorderApi }) {
 
   const tabs: [View, string][] = [
     ['recordings', 'Recordings'],
+    ['clips', 'Clips'],
     ['settings', 'Settings'],
     ['log', 'Log'],
   ];
@@ -113,6 +120,7 @@ function Shell({ api }: { api: RecorderApi }) {
           {tabs.map(([id, label]) => (
             <button key={id} className={view === id ? 'tab active' : 'tab'} onClick={() => setView(id)}>
               {label}
+              {id === 'clips' && Object.keys(backend.clipJobs).length > 0 && <span className="tab-badge" title="Clips being made" />}
             </button>
           ))}
         </nav>
@@ -156,8 +164,9 @@ function Shell({ api }: { api: RecorderApi }) {
       )}
 
       <main className="content">
-        {view === 'recordings' && <Recordings api={api} backend={backend} />}
-        {view === 'settings' && <SettingsView api={api} />}
+        {view === 'recordings' && <Recordings api={api} backend={backend} shortcuts={shortcuts} onOpenClips={() => setView('clips')} />}
+        {view === 'clips' && <Clips api={api} backend={backend} shortcuts={shortcuts} />}
+        {view === 'settings' && <SettingsView api={api} onSaved={(s) => setShortcuts(sanitizeShortcuts(s.shortcuts))} />}
         {view === 'log' && <LogView logs={backend.logs} />}
       </main>
     </div>

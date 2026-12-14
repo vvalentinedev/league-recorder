@@ -11,8 +11,10 @@ import {
   markerVideoTime,
   sessionDir,
   setKept,
+  setTitle,
   type LibraryOptions,
 } from '../../../src/core/media/library.js';
+import { finalizeSession } from '../../../src/store.js';
 
 let root: string;
 let opts: LibraryOptions;
@@ -175,5 +177,35 @@ describe('deleteSession', () => {
     const dir = await makeSession('notes', null, { 'a.txt': 'keep me' });
     await expect(deleteSession(opts, 'notes')).rejects.toThrow(LibraryError);
     expect(existsSync(dir)).toBe(true);
+  });
+
+  it('refuses a session a clip is being cut from', async () => {
+    const dir = await makeSession('s', { startedAt: '2026-12-08T10:00:00.000Z' }, { 'video.mkv': 'v' });
+    await expect(deleteSession({ ...opts, busyIds: new Set(['s']) }, 's')).rejects.toThrow(/clip is being made/);
+    expect(existsSync(join(dir, 'video.mkv'))).toBe(true);
+  });
+});
+
+describe('setTitle', () => {
+  it('names a session, cleaning the name, and clears it when empty', async () => {
+    const dir = await makeSession('s', { id: 's', startedAt: '2026-12-08T10:00:00.000Z', kept: true });
+    expect((await listSessions(opts))[0]!.title).toBeNull();
+    expect((await setTitle(opts, 's', '  Comeback\tgame  ')).title).toBe('Comeback game');
+    expect((await listSessions(opts))[0]).toMatchObject({ title: 'Comeback game', kept: true });
+    expect((await setTitle(opts, 's', ' ')).title).toBeNull();
+    const meta = JSON.parse(await readFile(join(dir, 'meta.json'), 'utf8')) as Record<string, unknown>;
+    expect(meta).not.toHaveProperty('title');
+    expect(meta).toMatchObject({ kept: true });
+  });
+
+  it('keeps a name given while the match was recording when the recorder finishes the session', async () => {
+    const dir = await makeSession('s', { id: 's', startedAt: '2026-12-08T10:00:00.000Z' });
+    await setTitle(opts, 's', 'Live one');
+    await finalizeSession({ id: 's', dir, startedAt: '2026-12-08T10:00:00.000Z', markers: [] }, { endedAt: '2026-12-08T10:30:00.000Z', markerCount: 0 });
+    expect((await getSession(opts, 's')).title).toBe('Live one');
+  });
+
+  it('rejects unknown sessions', async () => {
+    await expect(setTitle(opts, 'missing', 'x')).rejects.toThrow(LibraryError);
   });
 });

@@ -16,6 +16,7 @@ Needs Windows 10 (1803) or newer.
 Meanwhile the app downloads OBS Studio 31.1.2 (about 180 MB, checked against the release's SHA-256) into `%LOCALAPPDATA%\league-recorder\obs`. After that, play a match: it's recorded automatically.
 
 - **Recordings** go to `Videos\League Recorder` (change it in the wizard or Settings). Recordings you don't keep are deleted 48 hours after the match, or sooner once they pass 50 GB, oldest first. Click the bookmark to keep one.
+- **Clips**: in a recording, press **Clip** (or `C`), drag the clip's edges on the timeline and **Create clip**. Clips are saved as MP4s in `Videos\League Recorder Clips`, apart from the recordings, and are never deleted automatically. The first clip downloads ffmpeg (about 30 MB).
 - **Tray:** closing the window keeps the app running in the tray. Use the tray icon to reopen or quit it. **Launch at login** starts it in the tray (on by default; change it in the wizard or Settings).
 - **Game capture:** Capturing League directly needs OBS to run as admin; without it OBS records the window or the screen, which can come out black. Turn it on in the welcome wizard or **Settings → Game capture**: Windows asks for admin rights once, OBS is copied to `C:\Program Files\League Recorder OBS` (only admins can change it) and a scheduled task, *League Recorder OBS*, runs it as admin from then on. The app itself never runs as admin. (Older versions used `C:\Program Files\League Recorder`; Settings then offers **Update OBS**, which moves it.)
 - **Problems?** Logs are in `%LOCALAPPDATA%\league-recorder\logs` (tray menu → **Open logs folder**). With npm, `league-recorder --doctor` checks the install and lists where files are kept.
@@ -47,9 +48,10 @@ You can keep the installed app running while you work on this one: a source chec
 | | Installed app | Dev build |
 |---|---|---|
 | Settings | `%APPDATA%\league-recorder` | `%APPDATA%\league-recorder-dev` |
-| OBS, its scenes and profile, logs | `%LOCALAPPDATA%\league-recorder` | `%LOCALAPPDATA%\league-recorder-dev` |
+| OBS, its scenes and profile, ffmpeg, logs | `%LOCALAPPDATA%\league-recorder` | `%LOCALAPPDATA%\league-recorder-dev` |
 | Game capture task and folder | `League Recorder OBS` | `League Recorder OBS (dev)` |
 | Recordings (default) | `Videos\League Recorder` | `Videos\League Recorder (dev)` |
+| Clips (default) | `Videos\League Recorder Clips` | `Videos\League Recorder (dev) Clips` |
 | Single-instance lock, notifications id | `league-recorder` | `league-recorder-dev` |
 
 A dev build never writes the Start menu shortcut or the launch-at-login entry, and its window and tray say "(dev)". The first dev run shows the welcome wizard and sets up its own OBS. `npm run gui:doctor` prints which profile it sees. `LEAGUE_RECORDER_PROFILE=dev` or `=installed` overrides the detection (the tests run as `installed`, to test what ships).
@@ -139,13 +141,24 @@ All CLI flags (`npm run poc -- --help`):
 
 ```
 recordings/2026-09-05T.../
-  meta.json       # { id, startedAt, endedAt, markerCount, videoFile, kept? }
+  meta.json       # { id, startedAt, endedAt, markerCount, videoFile, kept?, title? }
   video.mkv       # single session recording (moved here on stop)
   markers.json    # [{ seq, gameTime, wallTime, type, summary }]
   markers.jsonl   # one marker per line (tail-friendly)
 ```
 
 OBS records into `--out` (set at runtime via WebSocket); on stop the file is moved into the session folder as `video.mkv` and linked from `meta.json`. Shutdown waits for the mux to finalize so Ctrl+C no longer loses the file.
+
+Clips live in their own folder (Settings → Clips folder), one folder per clip:
+
+```
+League Recorder Clips/2026-12-13T10-00-00-000Z/
+  meta.json   # { id, title, createdAt, status, startSec, endSec, source: { sessionId, startedAt, title }, markers }
+  clip.mp4    # the cut, stream-copied from the recording (no re-encode)
+  thumb.jpg   # a frame from the middle of the clip
+```
+
+A clip copies what it shows (markers, where it came from) out of the recording, so it outlives it.
 
 ### 7. Typecheck / build
 
@@ -193,7 +206,9 @@ The window is a React app (`src/renderer/`, built by Vite into `dist/renderer/`)
 
 - **Recordings**: every session, newest first, with duration, marker count and when it expires. The bookmark button (or **Keep** in the player) marks a session as kept, which is saved as `"kept": true` in its `meta.json`. Recordings that aren't kept are deleted automatically 48 hours after the match, or sooner once they use more than 50 GB (oldest first). Both limits are in Settings; kept recordings are never deleted and don't count toward the limit. The bar under the list shows usage and free disk space.
 - **Disk space**: before each match the app checks there's room for one (estimated from your past recordings). It warns when space runs low, skips matches when fewer than 2 GB are free, and stops a recording before the disk fills. For testing, `LR_FAKE_FREE_GB=3` (or a path to a file holding the number) fakes the free space.
-- **Player**: plays the session video through the `lr-media://` protocol (range requests, so seeking works). The timeline and the marker table jump to an event with 3 s of lead-in. **Show in folder** and **Delete** (with a native confirmation) are next to it.
+- **Player**: plays the session video through the `lr-media://` protocol (range requests, so seeking works). The timeline and the marker table jump to an event with 3 s of lead-in. The zoom buttons under the timeline (or `-` / `=`, `0` for the whole video, Ctrl + wheel) show part of the video across the timeline; the wheel and the strip below then move along it. **Show in folder** and **Delete** (with a native confirmation) are next to it. Double-click a recording's or clip's name to rename it.
+- **Clips**: **Clip** (`C`) puts a range around the playhead; drag its edges or body, or set them at the playhead (`I` / `O`). **Create clip** queues it and you can keep working: `src/gui/clipper.ts` cuts clips one at a time with ffmpeg (`-ss` before `-i`, `-c copy`, so a clip starts on the keyframe at or before the chosen start: a little longer than asked, never shorter), then grabs a thumbnail. ffmpeg is downloaded on the first clip into `%LOCALAPPDATA%\league-recorderfmpeg`, pinned and checked by SHA-256 like OBS. A recording can't be deleted (by you or the storage limits) while a clip is being cut from it.
+- **Shortcuts**: every player shortcut can be changed in Settings → Keyboard shortcuts (`src/shortcuts.ts` has the actions and defaults). They don't fire while you type in a text box.
 - **Settings** and **Log** replace the old dashboard cards.
 
 Run the whole flow without League or OBS: set **Mock OBS** and Live Client URL `http://127.0.0.1:2998` in Settings, start `npm run mock:lol`, then **Start watching**.

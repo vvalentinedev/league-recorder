@@ -42,3 +42,38 @@ export const RefreshIcon = () => (
     <path d="M13 8a5 5 0 1 1-1.5-3.55M13 2.5v3h-3" />
   </Icon>
 );
+
+export const ScissorsIcon = () => (
+  <Icon>
+    <circle cx="4.5" cy="4.5" r="2" />
+    <circle cx="4.5" cy="11.5" r="2" />
+    <path d="M6.2 5.6 13.5 12M6.2 10.4 13.5 4" />
+  </Icon>
+);
+
+export const ZoomInIcon = () => (
+  <Icon>
+    <circle cx="7" cy="7" r="4.5" />
+    <path d="M10.5 10.5 14 14M5 7h4M7 5v4" />
+  </Icon>
+);
+
+export const ZoomOutIcon = () => (
+  <Icon>
+    <circle cx="7" cy="7" r="4.5" />
+    <path d="M10.5 10.5 14 14M5 7h4" />
+  </Icon>
+);
+
+export const PlayIcon = () => (
+  <Icon>
+    <path d="M5 3.5v9l7-4.5z" />
+  </Icon>
+);
+
+export const FilmIcon = () => (
+  <Icon>
+    <rect x="2" y="3" width="12" height="10" rx="1" />
+    <path d="M5 3v10M11 3v10M2 6h3M2 10h3M11 6h3M11 10h3" />
+  </Icon>
+);

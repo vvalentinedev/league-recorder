@@ -30,10 +30,10 @@ export async function finalizeSession(
   session: Session,
   info: { endedAt: string; markerCount: number; videoFile?: string },
 ): Promise<void> {
-  // The user may have marked the session Kept while it was recording.
+  // The user may have marked the session Kept, or named it, while it was recording.
   const prev = await readFile(join(session.dir, 'meta.json'), 'utf8')
-    .then((raw) => JSON.parse(raw) as { kept?: unknown })
-    .catch(() => ({}) as { kept?: unknown });
+    .then((raw) => JSON.parse(raw) as { kept?: unknown; title?: unknown })
+    .catch(() => ({}) as { kept?: unknown; title?: unknown });
   const meta = {
     id: session.id,
     startedAt: session.startedAt,
@@ -41,6 +41,7 @@ export async function finalizeSession(
     markerCount: info.markerCount,
     ...(info.videoFile ? { videoFile: info.videoFile } : {}),
     ...(prev.kept === true ? { kept: true } : {}),
+    ...(typeof prev.title === 'string' && prev.title ? { title: prev.title } : {}),
   };
   await writeFile(join(session.dir, 'meta.json'), JSON.stringify(meta, null, 2));
   console.log(`[store] session ${session.id} finalized (${info.markerCount} markers)`);

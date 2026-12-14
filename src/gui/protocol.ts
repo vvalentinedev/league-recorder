@@ -18,7 +18,8 @@ export interface ServiceGuiEvent {
   // 'library': sessions were created, finalized or deleted (data: LibraryChange); the renderer refetches the list.
   // 'storage': fresh StorageInfo in data (like 'state', not a log line).
   // 'setup': first-run OBS install progress (data: SetupProgress).
-  kind: 'log' | 'phase' | 'game-start' | 'marker' | 'game-end' | 'state' | 'error' | 'library' | 'storage' | 'setup';
+  // 'clip': a clip being made (data: ClipProgress); like 'setup', never a log line.
+  kind: 'log' | 'phase' | 'game-start' | 'marker' | 'game-end' | 'state' | 'error' | 'library' | 'storage' | 'setup' | 'clip';
   message: string;
   at: string;
   data?: unknown;
@@ -27,6 +28,8 @@ export interface ServiceGuiEvent {
 /** One session in the Library list. */
 export interface LibrarySession {
   id: string;
+  /** The name the user gave it; null shows the date. */
+  title: string | null;
   startedAt: string;
   endedAt: string | null;
   durationSec: number | null;
@@ -95,6 +98,57 @@ export interface MarkerData {
   summary: string;
 }
 
+/** A clip: a part of a recording cut into its own video, kept until the user deletes it. */
+export interface ClipSummary {
+  id: string;
+  title: string;
+  createdAt: string;
+  /** processing: being cut now (or queued). failed: see error. */
+  status: 'processing' | 'ready' | 'failed';
+  error: string | null;
+  /** Where in the recording it was cut from, in seconds. */
+  startSec: number;
+  endSec: number;
+  /** The requested length. The video may start up to a few seconds earlier (it starts on a keyframe). */
+  durationSec: number;
+  hasVideo: boolean;
+  videoBytes: number | null;
+  markerCount: number;
+  /** lr-media:// URL of the thumbnail, or null when there is none (yet). */
+  thumbUrl: string | null;
+  source: {
+    sessionId: string;
+    startedAt: string;
+    title: string | null;
+  };
+}
+
+export interface ClipDetail extends ClipSummary {
+  /** videoTimeSec counts from the requested start (startSec), not from the video's first frame. */
+  markers: SessionMarker[];
+  mediaUrl: string | null;
+}
+
+export interface CreateClipRequest {
+  sessionId: string;
+  startSec: number;
+  endSec: number;
+  title: string;
+}
+
+/** A clip being made. 'download' is the one-time ffmpeg download. */
+export interface ClipProgress {
+  id: string;
+  phase: 'queued' | 'download' | 'cutting' | 'thumbnail' | 'done' | 'failed' | 'cancelled';
+  /** 0..1 within the phase, when known. */
+  fraction?: number;
+  receivedBytes?: number;
+  totalBytes?: number;
+  error?: string;
+}
+
+export type FolderPurpose = 'recordings' | 'clips';
+
 // Full settings shape (mirrors AppConfig + GUI additions). GuiSettings in
 // settings.ts extends this so the preload bridge can type settings without
 // importing backend modules.
@@ -122,6 +176,10 @@ export interface SettingsData {
   trayHintShown?: boolean;
   /** The welcome wizard was finished (or this install predates it). Until then the app doesn't start watching. */
   setupDone?: boolean;
+  /** Where clips are saved. Separate from recordings: nothing here is ever deleted automatically. */
+  clipsDir: string;
+  /** Player keyboard shortcuts, by action (see src/shortcuts.ts); '' is unbound. */
+  shortcuts: Record<string, string>;
 }
 
 /** The managed OBS for the welcome wizard: installed, or how its download is going. */
@@ -157,13 +215,26 @@ export interface RecorderApi {
   /** Asks for confirmation in a native dialog; resolves false if the user cancels. */
   deleteSession(id: string): Promise<boolean>;
   revealSession(id: string): Promise<void>;
+  /** An empty title clears it (the date shows again). */
+  renameSession(id: string, title: string): Promise<LibrarySession>;
   openRecordings(): Promise<string>;
+  listClips(): Promise<ClipSummary[]>;
+  getClip(id: string): Promise<ClipDetail>;
+  /** Queues the clip and resolves at once; progress arrives as 'clip' events. Downloads ffmpeg the first time. */
+  createClip(req: CreateClipRequest): Promise<ClipSummary>;
+  /** Clips being made right now (or queued), for a window opened mid-way. */
+  getClipJobs(): Promise<ClipProgress[]>;
+  renameClip(id: string, title: string): Promise<ClipSummary>;
+  /** Asks for confirmation; a clip still being made is cancelled instead. Resolves false if the user cancels. */
+  deleteClip(id: string): Promise<boolean>;
+  revealClip(id: string): Promise<void>;
+  openClips(): Promise<string>;
   getStorage(): Promise<StorageInfo>;
   getGameCapture(): Promise<GameCaptureStatus>;
   /** Shows a Windows admin prompt; stops and restarts watching around the change. */
   setGameCapture(enabled: boolean): Promise<GameCaptureStatus>;
   /** Native folder picker; resolves null if cancelled. */
-  pickFolder(current: string): Promise<string | null>;
+  pickFolder(current: string, purpose?: FolderPurpose): Promise<string | null>;
   getObsSetup(): Promise<ObsSetupStatus>;
   /** Starts the OBS download if it isn't installed (or the last try failed); resolves when it ends. */
   installObs(): Promise<ObsSetupStatus>;
