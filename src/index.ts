@@ -70,6 +70,11 @@ try {
   process.exit(1);
 }
 
+// Fits the game capture to the canvas; the display fallback only shows while the game isn't hooked.
+const syncCapture = () => obs.syncCapture().catch((err: Error) => console.warn(`[obs] capture sync failed: ${err.message}`));
+void syncCapture();
+setInterval(() => void syncCapture(), 3000).unref();
+
 recorder.attach();
 poller.start();
 console.log('[main] watching for League matches... Ctrl+C to exit');

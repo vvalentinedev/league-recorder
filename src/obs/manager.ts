@@ -5,6 +5,7 @@ import { createConnection, createServer } from 'node:net';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { OBSWebSocket } from 'obs-websocket-js';
+import { DISPLAY_FALLBACK_INPUT } from './capture.js';
 import { pickMonitor, type MonitorItem } from './monitor.js';
 import { withNotReadyRetry } from './client.js';
 import { assetsDir, obsExeIn, packageRoot } from '../app-paths.js';
@@ -393,8 +394,6 @@ async function killLeftoverObs(home: string): Promise<void> {
   console.log(`[obs:managed] stopping OBS left over from a previous run (pid ${pid})`);
   await run('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }).catch(() => undefined);
 }
-
-const DISPLAY_FALLBACK_INPUT = 'Display Fallback';
 
 // Point the display-capture fallback at a monitor that exists on *this*
 // machine. Ids come from OBS itself (see ./monitor.ts) — never hardcoded.

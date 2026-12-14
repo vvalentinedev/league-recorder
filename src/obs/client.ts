@@ -1,4 +1,5 @@
 import { OBSWebSocket } from 'obs-websocket-js';
+import { DISPLAY_FALLBACK_INPUT, GAME_INPUT, planCaptureSync, type ItemTransform } from './capture.js';
 
 export interface IObsClient {
   connect(): Promise<void>;
@@ -7,6 +8,8 @@ export interface IObsClient {
   startRecord(): Promise<void>;
   stopRecord(): Promise<string | null>;
   setRecordDirectory(dir: string): Promise<void>;
+  /** Fits the game capture to the canvas and shows the display fallback only while the game isn't hooked. */
+  syncCapture(): Promise<void>;
   configure(url: string, password: string): void;
 }
 
@@ -100,6 +103,46 @@ export class ObsClient implements IObsClient {
     );
     console.log(`[obs] record directory -> ${dir}`);
   }
+
+  async syncCapture(): Promise<void> {
+    const { currentProgramSceneName: sceneName } = await this.obs.call('GetCurrentProgramScene');
+    const { sceneItems } = await this.obs.call('GetSceneItemList', { sceneName });
+    const idOf = (name: string) => sceneItems.find((i) => i.sourceName === name)?.sceneItemId as number | undefined;
+    const gameId = idOf(GAME_INPUT);
+    const fallbackId = idOf(DISPLAY_FALLBACK_INPUT);
+    if (gameId === undefined || fallbackId === undefined) return; // a scene the user changed: leave it alone
+    const [{ sceneItemTransform }, { sceneItemEnabled }, { baseWidth, baseHeight }] = await Promise.all([
+      this.obs.call('GetSceneItemTransform', { sceneName, sceneItemId: gameId }),
+      this.obs.call('GetSceneItemEnabled', { sceneName, sceneItemId: fallbackId }),
+      this.obs.call('GetVideoSettings'),
+    ]);
+    const game = sceneItemTransform as unknown as ItemTransform;
+    const plan = planCaptureSync({
+      game,
+      fallbackEnabled: sceneItemEnabled,
+      canvas: { width: baseWidth, height: baseHeight },
+    });
+    if (plan.gameTransform) {
+      await this.obs.call('SetSceneItemTransform', {
+        sceneName,
+        sceneItemId: gameId,
+        sceneItemTransform: plan.gameTransform,
+      });
+      console.log(`[obs] game capture fitted to ${baseWidth}x${baseHeight}`);
+    }
+    if (plan.fallbackEnabled !== null) {
+      await this.obs.call('SetSceneItemEnabled', {
+        sceneName,
+        sceneItemId: fallbackId,
+        sceneItemEnabled: plan.fallbackEnabled,
+      });
+      console.log(
+        plan.fallbackEnabled
+          ? '[obs] game not hooked: display fallback on'
+          : `[obs] game hooked (${game.sourceWidth}x${game.sourceHeight}): display fallback off`,
+      );
+    }
+  }
 }
 
 export class FakeObsClient implements IObsClient {
@@ -139,6 +182,8 @@ export class FakeObsClient implements IObsClient {
   }
 
   async setRecordDirectory(): Promise<void> {}
+
+  async syncCapture(): Promise<void> {}
 }
 
 export function createObsClient(opts: { url: string; password?: string; mock: boolean }): IObsClient {

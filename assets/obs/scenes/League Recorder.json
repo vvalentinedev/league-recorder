@@ -37,9 +37,9 @@
           },
           {
             "align": 5,
-            "bounds": { "x": 0, "y": 0 },
+            "bounds": { "x": 1920, "y": 1080 },
             "bounds_align": 0,
-            "bounds_type": 0,
+            "bounds_type": 2,
             "crop_bottom": 0,
             "crop_left": 0,
             "crop_right": 0,

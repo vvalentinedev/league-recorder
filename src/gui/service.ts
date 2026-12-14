@@ -220,8 +220,18 @@ export class BackendService extends EventEmitter {
     this.setState({ running: true });
     this.emitEvent({ kind: 'log', message: 'watching for League matches...', at: now() });
 
-    // Light OBS recording-state poll so tray can reflect reality.
+    let captureSyncFailed = false;
+    const syncCapture = () =>
+      obs.syncCapture().catch((err: Error) => {
+        if (!captureSyncFailed) console.warn(`[obs] capture sync failed: ${err.message}`);
+        captureSyncFailed = true;
+      });
+    void syncCapture();
+
+    // Light OBS recording-state poll so tray can reflect reality, and the
+    // capture kept in step with whether the game is hooked.
     const timer = setInterval(() => {
+      void syncCapture();
       void obs
         .isRecording()
         .then((active) => {
