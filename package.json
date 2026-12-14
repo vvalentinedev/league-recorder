@@ -1,6 +1,6 @@
 {
   "name": "league-recorder",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "description": "Records your League of Legends matches automatically, with highlight markers. Windows.",
   "type": "module",
