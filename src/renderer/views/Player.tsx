@@ -150,7 +150,7 @@ export function Player({ api, summary, markerTick, shortcuts, theater, onChange,
           : summary.status === 'recording'
             ? 'Still recording.'
             : expiry
-              ? `${expiry.text} (${formatDay(summary.expiresAt!)} ${formatTime(summary.expiresAt!)}). Keep it, or clip the best parts, to save them.`
+              ? `${expiry.text} (${formatDay(summary.expiresAt!)} ${formatTime(summary.expiresAt!)}).`
               : ''}
       </div>
 
