@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { RecorderApi, ServiceState, SetupProgress, StorageInfo } from '../gui/protocol.js';
 import { DEFAULT_SHORTCUTS, sanitizeShortcuts, type ShortcutMap } from '../shortcuts.js';
+import type { Theater } from './components/MediaPlayer';
 import { formatBytes } from './format';
 import { bridge, errorMessage, useBackend } from './backend';
 import { Clips } from './views/Clips';
@@ -64,6 +65,30 @@ function diskNote(s: StorageInfo | null): { text: string; tone: 'warn' | 'danger
   return null;
 }
 
+const THEATER_KEY = 'theaterMode';
+
+/** Theater mode, remembered between launches (a view preference, so it stays in the window's storage). */
+function useTheater(): Theater {
+  const [on, setOn] = useState(() => {
+    try {
+      return localStorage.getItem(THEATER_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggle = useCallback(() => {
+    setOn((was) => {
+      try {
+        localStorage.setItem(THEATER_KEY, was ? '0' : '1');
+      } catch {
+        // Not saved: it still applies until the window closes.
+      }
+      return !was;
+    });
+  }, []);
+  return { on, toggle };
+}
+
 function Shell({ api }: { api: RecorderApi }) {
   const backend = useBackend(api);
   const { state } = backend;
@@ -75,6 +100,7 @@ function Shell({ api }: { api: RecorderApi }) {
   /** null until settings load; false shows the welcome wizard. */
   const [setupDone, setSetupDone] = useState<boolean | null>(null);
   const [shortcuts, setShortcuts] = useState<ShortcutMap>(DEFAULT_SHORTCUTS);
+  const theater = useTheater();
   useEffect(() => {
     api
       .getSettings()
@@ -164,8 +190,8 @@ function Shell({ api }: { api: RecorderApi }) {
       )}
 
       <main className="content">
-        {view === 'recordings' && <Recordings api={api} backend={backend} shortcuts={shortcuts} onOpenClips={() => setView('clips')} />}
-        {view === 'clips' && <Clips api={api} backend={backend} shortcuts={shortcuts} />}
+        {view === 'recordings' && <Recordings api={api} backend={backend} shortcuts={shortcuts} theater={theater} onOpenClips={() => setView('clips')} />}
+        {view === 'clips' && <Clips api={api} backend={backend} shortcuts={shortcuts} theater={theater} />}
         {view === 'settings' && <SettingsView api={api} onSaved={(s) => setShortcuts(sanitizeShortcuts(s.shortcuts))} />}
         {view === 'log' && <LogView logs={backend.logs} />}
       </main>

@@ -3,6 +3,7 @@ import type { LibrarySession, MatchSummary, RecorderApi, StorageInfo } from '../
 import type { ShortcutMap } from '../../shortcuts.js';
 import { errorMessage, type BackendView } from '../backend';
 import { EditableTitle } from '../components/EditableTitle';
+import type { Theater } from '../components/MediaPlayer';
 import { expiryLabel, formatBytes, formatClock, formatDay, formatTime, nextSelection, outcomeLabel, plural } from '../format';
 import { BookmarkIcon, FolderIcon, RefreshIcon, TrashIcon } from '../icons';
 import { Player } from './Player';
@@ -19,10 +20,11 @@ interface Props {
   api: RecorderApi;
   backend: BackendView;
   shortcuts: ShortcutMap;
+  theater: Theater;
   onOpenClips: () => void;
 }
 
-export function Recordings({ api, backend, shortcuts, onOpenClips }: Props) {
+export function Recordings({ api, backend, shortcuts, theater, onOpenClips }: Props) {
   const [sessions, setSessions] = useState<LibrarySession[] | null>(null);
   // ids: the rows selected (in click order); anchor: where a Shift+click range starts.
   const [selection, setSelection] = useState<{ ids: string[]; anchor: string | null }>({ ids: [], anchor: null });
@@ -135,8 +137,11 @@ export function Recordings({ api, backend, shortcuts, onOpenClips }: Props) {
     }
   };
 
+  // Only a playing recording goes full width: with nothing to play, the list is the way back.
+  const theaterOn = theater.on && effective.length === 1 && !!selected;
+
   return (
-    <div className="recordings">
+    <div className={theaterOn ? 'recordings theater' : 'recordings'}>
       <aside className="list-pane">
         <div className="list-head">
           <div className="segmented">
@@ -195,6 +200,7 @@ export function Recordings({ api, backend, shortcuts, onOpenClips }: Props) {
             summary={selected}
             markerTick={backend.markerTick}
             shortcuts={shortcuts}
+            theater={theater}
             onChange={replace}
             onOpenClips={onOpenClips}
             onDeleted={() => {

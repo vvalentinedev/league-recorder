@@ -6,7 +6,7 @@ import type { SessionMarker } from '../../gui/protocol.js';
 import { SEEK_STEP_SEC, comboFromEvent, comboLabel, type ShortcutAction, type ShortcutMap } from '../../shortcuts.js';
 import { errorMessage } from '../backend';
 import { currentMarkerIndex, formatClock, formatClockPrecise } from '../format';
-import { PlayIcon, ScissorsIcon, ZoomInIcon, ZoomOutIcon } from '../icons';
+import { PlayIcon, ScissorsIcon, TheaterIcon, ZoomInIcon, ZoomOutIcon } from '../icons';
 import {
   MIN_VIEW_SEC,
   ZOOM_STEP,
@@ -52,6 +52,13 @@ interface Props {
   onDuration?: (d: number) => void;
   /** Shown under the clip controls after a clip is queued. */
   clipQueuedNote?: ReactNode;
+  /** Theater mode: the list beside the player is hidden and the video gets its space. */
+  theater?: Theater;
+}
+
+export interface Theater {
+  on: boolean;
+  toggle: () => void;
 }
 
 function isTyping(target: EventTarget | null): boolean {
@@ -59,7 +66,7 @@ function isTyping(target: EventTarget | null): boolean {
   return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
 }
 
-export function MediaPlayer({ videoRef, mediaUrl, durationHint, markers, shortcuts, placeholder, clip, onDuration, clipQueuedNote }: Props) {
+export function MediaPlayer({ videoRef, mediaUrl, durationHint, markers, shortcuts, placeholder, clip, onDuration, clipQueuedNote, theater }: Props) {
   const [time, setTime] = useState(0);
   const [videoDuration, setVideoDuration] = useState<number | null>(null);
   const [videoError, setVideoError] = useState(false);
@@ -185,6 +192,11 @@ export function MediaPlayer({ videoRef, mediaUrl, durationHint, markers, shortcu
       if (t !== null) seek(t);
       return canPlay;
     },
+    theaterMode: () => {
+      if (!theater) return false;
+      theater.toggle();
+      return true;
+    },
     zoomIn: () => (zoomBy(ZOOM_STEP), duration > 0),
     zoomOut: () => (zoomBy(1 / ZOOM_STEP), duration > 0),
     zoomFit: () => (setZoom(null), duration > 0),
@@ -233,7 +245,8 @@ export function MediaPlayer({ videoRef, mediaUrl, durationHint, markers, shortcu
       const combo = comboFromEvent(e);
       const action = combo ? byCombo.get(combo) : undefined;
       if (!action) return;
-      const once = action === 'clipStart' || action === 'clipCreate' || action === 'clipCancel' || action === 'playPause';
+      const once =
+        action === 'clipStart' || action === 'clipCreate' || action === 'clipCancel' || action === 'playPause' || action === 'theaterMode';
       if (e.repeat && once) {
         e.preventDefault();
         return;
@@ -331,6 +344,17 @@ export function MediaPlayer({ videoRef, mediaUrl, durationHint, markers, shortcu
             <ScissorsIcon />
             Clip
             <Kbd combo={shortcuts.clipStart} />
+          </button>
+        )}
+        {theater && (
+          <button
+            className={theater.on ? 'icon-btn theater-toggle on' : 'icon-btn theater-toggle'}
+            aria-pressed={theater.on}
+            onClick={theater.toggle}
+            title={`${theater.on ? 'Exit theater mode' : 'Theater mode'} (${comboLabel(shortcuts.theaterMode)})`}
+            aria-label="Theater mode"
+          >
+            <TheaterIcon on={theater.on} />
           </button>
         )}
       </div>

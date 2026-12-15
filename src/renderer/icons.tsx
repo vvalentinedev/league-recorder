@@ -51,6 +51,14 @@ export const ScissorsIcon = () => (
   </Icon>
 );
 
+/** Theater mode: a wide screen; filled while on. */
+export const TheaterIcon = ({ on = false }: { on?: boolean }) => (
+  <Icon>
+    <rect x="1.5" y="3.5" width="13" height="9" rx="1" />
+    {on ? <rect x="3.5" y="5.5" width="9" height="5" fill="currentColor" stroke="none" /> : <path d="M3.5 10.5v-5h9" />}
+  </Icon>
+);
+
 export const ZoomInIcon = () => (
   <Icon>
     <circle cx="7" cy="7" r="4.5" />

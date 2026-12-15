@@ -3,7 +3,7 @@ import type { LibrarySession, RecorderApi, SessionDetail } from '../../gui/proto
 import type { ShortcutMap } from '../../shortcuts.js';
 import { errorMessage } from '../backend';
 import { EditableTitle } from '../components/EditableTitle';
-import { MediaPlayer, type ClipFeature } from '../components/MediaPlayer';
+import { MediaPlayer, type ClipFeature, type Theater } from '../components/MediaPlayer';
 import { markersIn } from '../timeline';
 import { expiryLabel, formatBytes, formatClock, formatDay, formatTime, plural, suggestClipTitle } from '../format';
 import { BookmarkIcon, FolderIcon, TrashIcon } from '../icons';
@@ -13,13 +13,14 @@ interface Props {
   summary: LibrarySession;
   markerTick: number;
   shortcuts: ShortcutMap;
+  theater: Theater;
   onChange: (s: LibrarySession) => void;
   onDeleted: () => void;
   onOpenClips: () => void;
 }
 
 /** A recording: plays it, and cuts clips out of it. */
-export function Player({ api, summary, markerTick, shortcuts, onChange, onDeleted, onOpenClips }: Props) {
+export function Player({ api, summary, markerTick, shortcuts, theater, onChange, onDeleted, onOpenClips }: Props) {
   const [detail, setDetail] = useState<SessionDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -169,6 +170,7 @@ export function Player({ api, summary, markerTick, shortcuts, onChange, onDelete
               : ''
         }
         clip={clip}
+        theater={theater}
         clipQueuedNote={
           <button className="link" onClick={onOpenClips}>
             Open Clips

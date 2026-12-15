@@ -528,6 +528,20 @@ button:focus-visible {
   overflow-y: auto;
 }
 
+/* Theater mode: the list is hidden (not unmounted, so selection and scroll stay) and the video takes its space. */
+.recordings.theater {
+  grid-template-columns: 1fr;
+}
+.recordings.theater .list-pane {
+  display: none;
+}
+.recordings.theater .player {
+  max-width: none;
+}
+.recordings.theater .video-wrap {
+  max-height: calc(100vh - 230px);
+}
+
 .detail-empty {
   display: grid;
   place-items: center;
@@ -1047,6 +1061,9 @@ select {
 }
 .zoom-controls span {
   margin-left: 8px;
+}
+.theater-toggle.on {
+  color: var(--accent);
 }
 .icon-btn:disabled {
   opacity: 0.35;

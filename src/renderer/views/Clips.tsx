@@ -3,7 +3,7 @@ import type { ClipDetail, ClipProgress, ClipSummary, RecorderApi } from '../../g
 import type { ShortcutMap } from '../../shortcuts.js';
 import { errorMessage, type BackendView } from '../backend';
 import { EditableTitle } from '../components/EditableTitle';
-import { MediaPlayer } from '../components/MediaPlayer';
+import { MediaPlayer, type Theater } from '../components/MediaPlayer';
 import { formatBytes, formatClock, formatDay, formatTime, plural } from '../format';
 import { FilmIcon, FolderIcon, RefreshIcon, TrashIcon } from '../icons';
 
@@ -11,9 +11,10 @@ interface Props {
   api: RecorderApi;
   backend: BackendView;
   shortcuts: ShortcutMap;
+  theater: Theater;
 }
 
-export function Clips({ api, backend, shortcuts }: Props) {
+export function Clips({ api, backend, shortcuts, theater }: Props) {
   const [clips, setClips] = useState<ClipSummary[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -51,7 +52,7 @@ export function Clips({ api, backend, shortcuts }: Props) {
   };
 
   return (
-    <div className="recordings">
+    <div className={theater.on && selected ? 'recordings theater' : 'recordings'}>
       <aside className="list-pane">
         <div className="list-head">
           <span className="muted">{clips ? plural(clips.length, 'clip') : ''}</span>
@@ -97,6 +98,7 @@ export function Clips({ api, backend, shortcuts }: Props) {
             summary={selected}
             job={backend.clipJobs[selected.id]}
             shortcuts={shortcuts}
+            theater={theater}
             onChange={replace}
             onDeleted={() => {
               setSelectedId(null);
@@ -177,6 +179,7 @@ function ClipPlayer({
   summary,
   job,
   shortcuts,
+  theater,
   onChange,
   onDeleted,
 }: {
@@ -184,6 +187,7 @@ function ClipPlayer({
   summary: ClipSummary;
   job: ClipProgress | undefined;
   shortcuts: ShortcutMap;
+  theater: Theater;
   onChange: (c: ClipSummary) => void;
   onDeleted: () => void;
 }) {
@@ -302,6 +306,7 @@ function ClipPlayer({
           markers={markers}
           shortcuts={shortcuts}
           placeholder={detail && summary.status === 'failed' ? 'No video.' : ''}
+          theater={theater}
           onDuration={(d) => setLeadIn(Math.max(0, d - summary.durationSec))}
         />
       )}
