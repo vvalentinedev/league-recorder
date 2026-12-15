@@ -538,6 +538,10 @@ button:focus-visible {
 .recordings.theater .player {
   max-width: none;
 }
+/* Keep / Show in folder / Delete: out of the way while watching; leaving theater mode brings them back. */
+.recordings.theater .player-head .actions {
+  display: none;
+}
 .recordings.theater .video-wrap {
   max-height: calc(100vh - 230px);
 }
