@@ -22,6 +22,14 @@ export function SettingsView({ api, onSaved }: { api: RecorderApi; onSaved?: (s:
   const [draft, setDraft] = useState<SettingsData | null>(null);
   const [status, setStatus] = useState<{ text: string; error: boolean } | null>(null);
   const [saving, setSaving] = useState(false);
+  const [version, setVersion] = useState<string | null>(null);
+
+  useEffect(() => {
+    api
+      .getVersion()
+      .then(setVersion)
+      .catch(() => undefined);
+  }, [api]);
 
   useEffect(() => {
     api
@@ -130,6 +138,7 @@ export function SettingsView({ api, onSaved }: { api: RecorderApi; onSaved?: (s:
       <Section title="App">
         {check('autoStartWatching', 'Start watching when the app opens')}
         {check('launchAtLogin', 'Launch at login', 'Starts in the tray without opening this window.')}
+        {version && <p className="muted">League Recorder version {version}</p>}
       </Section>
 
       <Section title="Advanced">

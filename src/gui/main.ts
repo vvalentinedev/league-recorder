@@ -156,6 +156,8 @@ async function createWindow(): Promise<BrowserWindow> {
     if (quitting) return;
     e.preventDefault();
     win?.hide();
+    // The page keeps running in the tray: don't let a video play on unseen.
+    win?.webContents.send('window:hidden');
     void showTrayHintOnce();
   });
   return win;
@@ -747,6 +749,7 @@ function setupIpc(): void {
     return obsSetupStatus();
   });
   ipcMain.handle('setup:finish', () => finishSetup());
+  ipcMain.handle('app:version', () => app.getVersion());
   ipcMain.handle('folder:openRecordings', async () => {
     const dir = resolveOutDir();
     await mkdir(dir, { recursive: true });

@@ -265,4 +265,8 @@ export interface RecorderApi {
   /** Ends the welcome wizard and starts watching. */
   finishSetup(): Promise<SettingsData>;
   onEvent(cb: (e: ServiceGuiEvent) => void): () => void;
+  /** The window was closed to the tray (the page keeps running): playback should stop. */
+  onWindowHidden(cb: () => void): () => void;
+  /** The app's version, e.g. "0.4.1". */
+  getVersion(): Promise<string>;
 }

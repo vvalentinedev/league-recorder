@@ -101,6 +101,14 @@ function Shell({ api }: { api: RecorderApi }) {
   const [setupDone, setSetupDone] = useState<boolean | null>(null);
   const [shortcuts, setShortcuts] = useState<ShortcutMap>(DEFAULT_SHORTCUTS);
   const theater = useTheater();
+  // Closing the window only hides it to the tray: pause whatever is playing.
+  useEffect(
+    () =>
+      api.onWindowHidden(() => {
+        for (const v of document.querySelectorAll('video')) v.pause();
+      }),
+    [api],
+  );
   useEffect(() => {
     api
       .getSettings()

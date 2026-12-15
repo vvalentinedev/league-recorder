@@ -58,6 +58,12 @@ const api: RecorderApi = {
     ipcRenderer.on('recorder:event', listener as (...args: unknown[]) => void);
     return () => ipcRenderer.removeListener('recorder:event', listener as (...args: unknown[]) => void);
   },
+  onWindowHidden: (cb) => {
+    const listener = (): void => cb();
+    ipcRenderer.on('window:hidden', listener);
+    return () => ipcRenderer.removeListener('window:hidden', listener);
+  },
+  getVersion: () => invoke('app:version'),
 };
 
 contextBridge.exposeInMainWorld('leagueRecorder', api);
