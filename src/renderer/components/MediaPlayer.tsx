@@ -3,7 +3,7 @@
 // also pass `clip`, which adds choosing a part to cut into a clip.
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { SessionMarker } from '../../gui/protocol.js';
-import { SEEK_STEP_SEC, comboFromEvent, comboLabel, type ShortcutAction, type ShortcutMap } from '../../shortcuts.js';
+import { SEEK_STEP_SEC, comboFromEvent, comboLabel, isAppAction, type PlayerAction, type ShortcutAction, type ShortcutMap } from '../../shortcuts.js';
 import { errorMessage } from '../backend';
 import { currentMarkerIndex, formatClock, formatClockPrecise } from '../format';
 import { PlayIcon, ScissorsIcon, TheaterIcon, ZoomInIcon, ZoomOutIcon } from '../icons';
@@ -61,7 +61,7 @@ export interface Theater {
   toggle: () => void;
 }
 
-function isTyping(target: EventTarget | null): boolean {
+export function isTyping(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
   return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
 }
@@ -167,7 +167,7 @@ export function MediaPlayer({ videoRef, mediaUrl, durationHint, markers, shortcu
   };
 
   // Each shortcut returns whether it did something: unhandled keys keep their usual effect.
-  const actions: Record<ShortcutAction, () => boolean> = {
+  const actions: Record<PlayerAction, () => boolean> = {
     playPause: () => {
       const v = videoRef.current;
       if (!v || !canPlay) return false;
@@ -195,6 +195,16 @@ export function MediaPlayer({ videoRef, mediaUrl, durationHint, markers, shortcu
     theaterMode: () => {
       if (!theater) return false;
       theater.toggle();
+      return true;
+    },
+    fullscreen: () => {
+      if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => undefined);
+        return true;
+      }
+      const v = videoRef.current;
+      if (!v || !canPlay) return false;
+      void v.requestFullscreen().catch(() => undefined);
       return true;
     },
     zoomIn: () => (zoomBy(ZOOM_STEP), duration > 0),
@@ -234,9 +244,10 @@ export function MediaPlayer({ videoRef, mediaUrl, durationHint, markers, shortcu
   });
 
   useEffect(() => {
-    const byCombo = new Map<string, ShortcutAction>();
+    // App-wide shortcuts (switching sections) are the shell's, not the player's.
+    const byCombo = new Map<string, PlayerAction>();
     for (const [action, combo] of Object.entries(shortcuts) as [ShortcutAction, string][]) {
-      if (combo && !byCombo.has(combo)) byCombo.set(combo, action);
+      if (combo && !isAppAction(action) && !byCombo.has(combo)) byCombo.set(combo, action);
     }
     // A key we handled must not also press the focused button (Space and Enter click on release).
     let handledCode: string | null = null;
@@ -246,7 +257,12 @@ export function MediaPlayer({ videoRef, mediaUrl, durationHint, markers, shortcu
       const action = combo ? byCombo.get(combo) : undefined;
       if (!action) return;
       const once =
-        action === 'clipStart' || action === 'clipCreate' || action === 'clipCancel' || action === 'playPause' || action === 'theaterMode';
+        action === 'clipStart' ||
+        action === 'clipCreate' ||
+        action === 'clipCancel' ||
+        action === 'playPause' ||
+        action === 'theaterMode' ||
+        action === 'fullscreen';
       if (e.repeat && once) {
         e.preventDefault();
         return;

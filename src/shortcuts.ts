@@ -17,6 +17,7 @@ export const SHORTCUT_ACTIONS = [
   'prevMarker',
   'nextMarker',
   'theaterMode',
+  'fullscreen',
   'zoomIn',
   'zoomOut',
   'zoomFit',
@@ -25,10 +26,21 @@ export const SHORTCUT_ACTIONS = [
   'clipSetEnd',
   'clipCreate',
   'clipCancel',
+  'prevSection',
+  'nextSection',
 ] as const;
 
 export type ShortcutAction = (typeof SHORTCUT_ACTIONS)[number];
 export type ShortcutMap = Record<ShortcutAction, string>;
+
+/** Shortcuts that work anywhere in the app, not only in the player. */
+export const APP_ACTIONS = ['prevSection', 'nextSection'] as const satisfies readonly ShortcutAction[];
+export type AppAction = (typeof APP_ACTIONS)[number];
+export type PlayerAction = Exclude<ShortcutAction, AppAction>;
+
+export function isAppAction(a: ShortcutAction): a is AppAction {
+  return (APP_ACTIONS as readonly ShortcutAction[]).includes(a);
+}
 
 /** Seconds moved by the seek shortcuts. */
 export const SEEK_STEP_SEC = { fine: 1, normal: 5, large: 30 } as const;
@@ -36,7 +48,7 @@ export const SEEK_STEP_SEC = { fine: 1, normal: 5, large: 30 } as const;
 export interface ShortcutInfo {
   action: ShortcutAction;
   label: string;
-  group: 'Playback' | 'Timeline' | 'Clips';
+  group: 'Playback' | 'Timeline' | 'Clips' | 'App';
 }
 
 export const SHORTCUTS: readonly ShortcutInfo[] = [
@@ -50,6 +62,7 @@ export const SHORTCUTS: readonly ShortcutInfo[] = [
   { action: 'prevMarker', label: 'Previous marker', group: 'Playback' },
   { action: 'nextMarker', label: 'Next marker', group: 'Playback' },
   { action: 'theaterMode', label: 'Theater mode (hide the list)', group: 'Playback' },
+  { action: 'fullscreen', label: 'Full screen', group: 'Playback' },
   { action: 'zoomIn', label: 'Zoom in', group: 'Timeline' },
   { action: 'zoomOut', label: 'Zoom out', group: 'Timeline' },
   { action: 'zoomFit', label: 'Show the whole video', group: 'Timeline' },
@@ -58,6 +71,8 @@ export const SHORTCUTS: readonly ShortcutInfo[] = [
   { action: 'clipSetEnd', label: 'Set clip end at the playhead', group: 'Clips' },
   { action: 'clipCreate', label: 'Create the clip', group: 'Clips' },
   { action: 'clipCancel', label: 'Cancel the clip', group: 'Clips' },
+  { action: 'prevSection', label: 'Previous section (Recordings, Clips, …)', group: 'App' },
+  { action: 'nextSection', label: 'Next section', group: 'App' },
 ];
 
 export const DEFAULT_SHORTCUTS: ShortcutMap = {
@@ -71,6 +86,7 @@ export const DEFAULT_SHORTCUTS: ShortcutMap = {
   prevMarker: 'Comma',
   nextMarker: 'Period',
   theaterMode: 'KeyT',
+  fullscreen: 'KeyF',
   zoomIn: 'Equal',
   zoomOut: 'Minus',
   zoomFit: 'Digit0',
@@ -79,6 +95,8 @@ export const DEFAULT_SHORTCUTS: ShortcutMap = {
   clipSetEnd: 'KeyO',
   clipCreate: 'Enter',
   clipCancel: 'Escape',
+  prevSection: 'Alt+ArrowLeft',
+  nextSection: 'Alt+ArrowRight',
 };
 
 const COMBO = /^(Ctrl\+)?(Alt\+)?(Shift\+)?[A-Za-z][A-Za-z0-9]{0,30}$/;

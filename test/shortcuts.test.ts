@@ -7,6 +7,7 @@ import {
   comboFromEvent,
   comboKeys,
   comboLabel,
+  isAppAction,
   isCombo,
   sanitizeShortcuts,
 } from '../src/shortcuts.js';
@@ -69,5 +70,17 @@ describe('shortcuts', () => {
     const map = { ...DEFAULT_SHORTCUTS, zoomFit: 'KeyC' };
     expect(actionsFor(map, 'KeyC').sort()).toEqual(['clipStart', 'zoomFit']);
     expect(actionsFor(map, '')).toEqual([]);
+  });
+
+  it('binds full screen to F and section switching to Alt + arrows, outside the player', () => {
+    expect(DEFAULT_SHORTCUTS.fullscreen).toBe('KeyF');
+    expect(DEFAULT_SHORTCUTS.prevSection).toBe('Alt+ArrowLeft');
+    expect(DEFAULT_SHORTCUTS.nextSection).toBe('Alt+ArrowRight');
+    expect(SHORTCUT_ACTIONS.filter(isAppAction).sort()).toEqual(['nextSection', 'prevSection']);
+  });
+
+  it('gives settings saved before a shortcut existed its default', () => {
+    const { fullscreen: _f, prevSection: _p, nextSection: _n, ...old } = DEFAULT_SHORTCUTS;
+    expect(sanitizeShortcuts({ ...old, playPause: 'KeyK' })).toEqual({ ...DEFAULT_SHORTCUTS, playPause: 'KeyK' });
   });
 });

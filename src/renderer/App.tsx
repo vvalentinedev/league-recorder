@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { RecorderApi, ServiceState, SetupProgress, StorageInfo } from '../gui/protocol.js';
-import { DEFAULT_SHORTCUTS, sanitizeShortcuts, type ShortcutMap } from '../shortcuts.js';
-import type { Theater } from './components/MediaPlayer';
+import { DEFAULT_SHORTCUTS, comboFromEvent, sanitizeShortcuts, type ShortcutMap } from '../shortcuts.js';
+import { isTyping, type Theater } from './components/MediaPlayer';
 import { formatBytes } from './format';
 import { bridge, errorMessage, useBackend } from './backend';
+import { stepView, type View } from './nav';
 import { Clips } from './views/Clips';
 import { LogView } from './views/LogView';
 import { Recordings } from './views/Recordings';
 import { SettingsView } from './views/SettingsView';
 import { Welcome } from './views/Welcome';
-
-type View = 'recordings' | 'clips' | 'settings' | 'log';
 
 export function App() {
   if (!bridge) {
@@ -118,6 +117,22 @@ function Shell({ api }: { api: RecorderApi }) {
       })
       .catch(() => setSetupDone(true)); // the dashboard shows the error
   }, [api]);
+  // Switching sections works anywhere. This listens in the bubble phase, after the
+  // player's handler and the settings' key recorder (which stop or claim the keys they use).
+  useEffect(() => {
+    if (!setupDone) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isTyping(e.target)) return;
+      const combo = comboFromEvent(e);
+      if (!combo) return;
+      const dir = combo === shortcuts.prevSection ? -1 : combo === shortcuts.nextSection ? 1 : 0;
+      if (!dir) return;
+      e.preventDefault();
+      setView((v) => stepView(v, dir));
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [setupDone, shortcuts]);
   const disk = diskNote(backend.storage);
   const status = statusOf(state);
 

@@ -262,8 +262,8 @@ function ShortcutsSection({ shortcuts, onChange }: { shortcuts: ShortcutMap; onC
   return (
     <Section title="Keyboard shortcuts">
       <small>
-        These work in the player (recordings and clips), except while typing in a text box. Click a shortcut, then press
-        the new keys.
+        These work in the player (recordings and clips), and the App ones anywhere, except while typing in a text box.
+        Click a shortcut, then press the new keys.
       </small>
       {groups.map((g) => (
         <div key={g} className="shortcut-group">
