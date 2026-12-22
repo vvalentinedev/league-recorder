@@ -2,7 +2,7 @@
 
 Record your League of Legends matches
 
-<img width="1259" height="773" alt="league-recorder" src="https://github.com/user-attachments/assets/953abe82-fede-4753-974b-5cc871a527cf" />
+<img width="1919" height="1049" alt="league-recorder-v0 5 0" src="https://github.com/user-attachments/assets/69d4c6b3-fc6b-4d86-a989-d6aba76729c0" />
 
 ## Features
 - Recordings include a Timeline of Events that highlight Kills, Deaths and Neutral Objectives.
